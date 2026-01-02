@@ -56,14 +56,14 @@ export default function HomePage({ user, onLogout }: HomePageProps) {
             <div className="card-icon">📄</div>
             <div className="card-content">
               <div className="card-label">החודש</div>
-              <div className="card-value">1</div>
+              {/* <div className="card-value">1</div> */}
             </div>
           </div>
           <div className="summary-card">
             <div className="card-icon">📄</div>
             <div className="card-content">
               <div className="card-label">סה"כ מסמכים</div>
-              <div className="card-value">2</div>
+              {/* <div className="card-value">2</div> */}
             </div>
           </div>
         </div>
