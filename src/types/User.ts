@@ -3,5 +3,6 @@ export interface User {
     name: string;
     email: string;
     phon: string | null;
+    role?: string;
   }
   

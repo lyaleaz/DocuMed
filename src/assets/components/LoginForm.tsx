@@ -52,7 +52,7 @@ export default function LoginForm({ onSuccess, onError }: LoginFormProps) {
 
       const { data: userData, error: userError } = await supabase
         .from('users')
-        .select('id, name, email, phon')
+        .select('id, name, email, phon, role')
         .eq('email', formData.email)
         .single();
 

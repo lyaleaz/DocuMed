@@ -3,7 +3,8 @@ import './App.css';
 import logoImage from './assets/logo.jpeg';
 import RegistrationForm from './assets/components/RegistrationForm';
 import LoginForm from './assets/components/LoginForm';
-import HomePage from './assets/components/HomePage';
+import HomePage from './pages/HomePage';
+import AdminHomePage from './pages/AdminHomePage';
 import type { User } from './types/User';
 
 type TabType = 'login' | 'register';
@@ -41,8 +42,13 @@ function App() {
     setMessage({ type: 'error', text: errorMessage });
   };
 
-  // If user is logged in, show homepage
+  // If user is logged in, show appropriate homepage based on role
   if (user) {
+    // Check if user is admin
+    if (user.role === 'admin') {
+      return <AdminHomePage user={user} onLogout={handleLogout} />;
+    }
+    // Regular user homepage
     return <HomePage user={user} onLogout={handleLogout} />;
   }
 
