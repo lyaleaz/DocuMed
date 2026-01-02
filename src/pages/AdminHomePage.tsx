@@ -24,15 +24,12 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
   const [error, setError] = useState<string | null>(null);
 
   const handleLogout = async () => {
-    // Sign out from Supabase Auth
     await supabase.auth.signOut();
-    // Call the onLogout callback if provided
     if (onLogout) {
       onLogout();
     }
   };
 
-  // Fetch all users from database
   useEffect(() => {
     const fetchUsers = async () => {
       try {
@@ -47,7 +44,6 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
         }
 
         if (data) {
-          // Map database users to patient format
           const mappedPatients: Patient[] = data.map(user => ({
             id: user.id.toString(),
             name: user.name || 'ללא שם',
@@ -79,7 +75,7 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
 
   return (
     <div className="admin-homepage-container" dir="rtl">
-      {/* Top Header */}
+      {}
       <header className="admin-header-nav">
         <div className="admin-header-left">
           <button className="back-arrow-btn">←</button>
@@ -103,7 +99,7 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
         </div>
       </header>
 
-      {/* Main Content */}
+      {}
       <main className="admin-main-content">
         {/* Left Side - Document Viewer */}
         <div className="admin-document-viewer">
@@ -122,15 +118,15 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
           )}
         </div>
 
-        {/* Right Side - Patient Management */}
+        {}
         <div className="admin-sidebar">
-          {/* Welcome Section */}
+          {}
           <div className="admin-welcome-section">
             <h2 className="admin-welcome-title">שלום, {user.name}</h2>
             <p className="admin-welcome-subtitle">צפו ונהלו מסמכי מטופלים</p>
           </div>
 
-          {/* Patient List Card */}
+          {}
           <div className="admin-card">
             <div className="admin-card-header">
               <span className="admin-card-icon">👥</span>
@@ -173,7 +169,7 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
             </div>
           </div>
 
-          {/* Selected Patient Documents Card */}
+          {}
           <div className="admin-card">
             <div className="admin-card-header">
               <span className="admin-card-icon">📄</span>
