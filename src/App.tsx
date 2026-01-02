@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import './App.css';
 import logoImage from './assets/logo.jpeg';
+import { supabase } from './supabaseClient';
 
 type TabType = 'login' | 'register';
 type UserType = 'patient' | 'clinic';
@@ -8,6 +9,8 @@ type UserType = 'patient' | 'clinic';
 function App() {
   const [tab, setTab] = useState<TabType>('register');
   const [userType, setUserType] = useState<UserType>('patient');
+  const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [formData, setFormData] = useState({
     fullName: '',
     email: '',
@@ -15,9 +18,100 @@ function App() {
     password: ''
   });
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault();
-    console.log(`${tab} attempt:`, { userType, ...formData });
+    setLoading(true);
+    setMessage(null);
+
+    try {
+      // Insert user data into the users table
+      // Note: The column is 'phon' not 'phone' based on your database schema
+      const { data, error } = await supabase
+        .from('users')
+        .insert([
+          {
+            name: formData.fullName,
+            email: formData.email,
+            phon: formData.phone || null, // Use 'phon' to match your database column
+            password: formData.password
+          }
+        ])
+        .select();
+
+      if (error) {
+        throw error;
+      }
+
+      setMessage({ type: 'success', text: 'ההרשמה בוצעה בהצלחה!' });
+      
+      // Reset form after successful signup
+      setFormData({
+        fullName: '',
+        email: '',
+        phone: '',
+        password: ''
+      });
+
+      // Optionally switch to login tab after successful signup
+      setTimeout(() => {
+        setTab('login');
+        setMessage(null);
+      }, 2000);
+
+    } catch (error: any) {
+      console.error('Signup error:', error);
+      setMessage({ 
+        type: 'error', 
+        text: error.message || 'אירעה שגיאה בהרשמה. נסה שוב.' 
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    setMessage(null);
+
+    try {
+      // Query user by email and password
+      const { data, error } = await supabase
+        .from('users')
+        .select('*')
+        .eq('email', formData.email)
+        .eq('password', formData.password)
+        .single();
+
+      if (error) {
+        throw error;
+      }
+
+      if (data) {
+        setMessage({ type: 'success', text: 'התחברת בהצלחה!' });
+        console.log('Logged in user:', data);
+        // Here you can redirect or set user session
+      } else {
+        setMessage({ type: 'error', text: 'אימייל או סיסמה שגויים' });
+      }
+
+    } catch (error: any) {
+      console.error('Login error:', error);
+      setMessage({ 
+        type: 'error', 
+        text: error.message || 'אירעה שגיאה בהתחברות. נסה שוב.' 
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    if (tab === 'register') {
+      handleSignup(e);
+    } else {
+      handleLogin(e);
+    }
   };
 
   const handleInputChange = (field: string, value: string) => {
@@ -29,10 +123,10 @@ function App() {
       <div className="center-wrapper">
         
         <div className="branding">
-        <div className="logo-container">
+          <div className="logo-container">
             <img src={logoImage} alt="DocuMed Logo" className="main-logo" />
           </div>
-        <p className="tagline">המערכת המקצועית לניהול מסמכים רפואיים</p>
+          <p className="tagline">המערכת המקצועית לניהול מסמכים רפואיים</p>
         </div>
 
         <div className="auth-card">
@@ -41,16 +135,28 @@ function App() {
             <p>התחברו או הירשמו למערכת</p>
           </div>
 
+          {message && (
+            <div className={`message ${message.type}`}>
+              {message.text}
+            </div>
+          )}
+
           <div className="tabs">
             <button 
               className={`tab-btn ${tab === 'register' ? 'active' : ''}`} 
-              onClick={() => setTab('register')}
+              onClick={() => {
+                setTab('register');
+                setMessage(null);
+              }}
             >
               הרשמה
             </button>
             <button 
               className={`tab-btn ${tab === 'login' ? 'active' : ''}`} 
-              onClick={() => setTab('login')}
+              onClick={() => {
+                setTab('login');
+                setMessage(null);
+              }}
             >
               התחברות
             </button>
@@ -90,6 +196,7 @@ function App() {
                     value={formData.fullName}
                     onChange={(e) => handleInputChange('fullName', e.target.value)}
                     required
+                    disabled={loading}
                   />
                   <span className="input-icon">👤</span>
                 </div>
@@ -108,6 +215,7 @@ function App() {
                   value={formData.email}
                   onChange={(e) => handleInputChange('email', e.target.value)}
                   required
+                  disabled={loading}
                 />
                 <span className="input-icon">✉️</span>
               </div>
@@ -125,6 +233,7 @@ function App() {
                     dir="ltr"
                     value={formData.phone}
                     onChange={(e) => handleInputChange('phone', e.target.value)}
+                    disabled={loading}
                   />
                   <span className="input-icon">📞</span>
                 </div>
@@ -144,13 +253,18 @@ function App() {
                   onChange={(e) => handleInputChange('password', e.target.value)}
                   required
                   minLength={tab === 'register' ? 6 : undefined}
+                  disabled={loading}
                 />
                 <span className="input-icon">🔒</span>
               </div>
             </div>
 
-            <button type="submit" className="submit-btn">
-              {tab === 'login' ? 'התחברות' : 'הרשמה'}
+            <button 
+              type="submit" 
+              className="submit-btn"
+              disabled={loading}
+            >
+              {loading ? 'מעבד...' : (tab === 'login' ? 'התחברות' : 'הרשמה')}
             </button>
           </form>
         </div>
