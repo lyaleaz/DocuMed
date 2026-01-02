@@ -1,0 +1,354 @@
+/* Admin Homepage Styles */
+
+.admin-homepage-container {
+  min-height: 100vh;
+  width: 100vw;
+  background-color: #f5f5f5;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Top Header Navigation */
+.admin-header-nav {
+  background: white;
+  padding: 16px 32px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+  position: sticky;
+  top: 0;
+  z-index: 100;
+}
+
+.admin-header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.back-arrow-btn {
+  background: none;
+  border: none;
+  font-size: 20px;
+  color: #6b7280;
+  cursor: pointer;
+  padding: 8px;
+  border-radius: 4px;
+  transition: background 0.2s;
+}
+
+.back-arrow-btn:hover {
+  background: #f3f4f6;
+}
+
+.clinic-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.clinic-name {
+  font-size: 16px;
+  font-weight: 600;
+  color: #111827;
+}
+
+.clinic-type {
+  font-size: 14px;
+  color: #6b7280;
+}
+
+.clinic-icon {
+  font-size: 18px;
+}
+
+.admin-header-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.admin-header-logo {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+}
+
+.admin-header-branding {
+  display: flex;
+  flex-direction: column;
+}
+
+.admin-header-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: #14b8a6;
+  line-height: 1.2;
+}
+
+.admin-header-tagline {
+  margin: 0;
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.admin-logout-btn {
+  background: #ef4444;
+  color: white;
+  border: none;
+  padding: 8px 16px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  margin-right: 16px;
+  transition: background 0.2s;
+}
+
+.admin-logout-btn:hover {
+  background: #dc2626;
+}
+
+/* Main Content Layout */
+.admin-main-content {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr 400px;
+  gap: 24px;
+  padding: 24px;
+  max-width: 1600px;
+  margin: 0 auto;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* Left Side - Document Viewer */
+.admin-document-viewer {
+  background: white;
+  border-radius: 12px;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+  padding: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 600px;
+}
+
+.select-patient-card {
+  text-align: center;
+}
+
+.select-patient-icon {
+  font-size: 80px;
+  margin-bottom: 24px;
+  opacity: 0.5;
+}
+
+.select-patient-title {
+  font-size: 24px;
+  font-weight: 700;
+  color: #111827;
+  margin: 0 0 12px 0;
+}
+
+.select-patient-text {
+  font-size: 16px;
+  color: #6b7280;
+  margin: 0;
+}
+
+.patient-documents-viewer {
+  width: 100%;
+  height: 100%;
+}
+
+/* Right Sidebar */
+.admin-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.admin-welcome-section {
+  margin-bottom: 8px;
+}
+
+.admin-welcome-title {
+  font-size: 28px;
+  font-weight: 700;
+  color: #111827;
+  margin: 0 0 8px 0;
+}
+
+.admin-welcome-subtitle {
+  font-size: 16px;
+  color: #6b7280;
+  margin: 0;
+}
+
+/* Admin Cards */
+.admin-card {
+  background: white;
+  border-radius: 12px;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+  padding: 20px;
+}
+
+.admin-card-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.admin-card-icon {
+  font-size: 20px;
+}
+
+.admin-card-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: #111827;
+}
+
+/* Patient Search Section */
+.patient-search-section {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.add-patient-btn {
+  background: #14b8a6;
+  color: white;
+  border: none;
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-size: 18px;
+  cursor: pointer;
+  transition: background 0.2s;
+  flex-shrink: 0;
+}
+
+.add-patient-btn:hover {
+  background: #0d9488;
+}
+
+.search-input-wrapper {
+  flex: 1;
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.search-icon {
+  position: absolute;
+  right: 12px;
+  font-size: 16px;
+  color: #9ca3af;
+  pointer-events: none;
+}
+
+.patient-search-input {
+  width: 100%;
+  padding: 10px 40px 10px 12px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  font-size: 14px;
+  text-align: right;
+  box-sizing: border-box;
+}
+
+.patient-search-input:focus {
+  outline: none;
+  border-color: #14b8a6;
+}
+
+/* Patient List */
+.patient-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.patient-item {
+  padding: 12px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.patient-item:hover {
+  background: #f9fafb;
+  border-color: #14b8a6;
+}
+
+.patient-item.selected {
+  background: #f0fdfa;
+  border-color: #14b8a6;
+}
+
+.patient-item-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.patient-item-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: #111827;
+}
+
+.patient-item-phone {
+  font-size: 12px;
+  color: #6b7280;
+}
+
+/* Patient Documents List */
+.patient-documents-list {
+  min-height: 200px;
+}
+
+.documents-empty {
+  text-align: center;
+  padding: 24px;
+}
+
+.documents-divider {
+  font-size: 24px;
+  color: #e5e7eb;
+  margin-bottom: 16px;
+}
+
+.empty-state {
+  text-align: center;
+  color: #9ca3af;
+  font-size: 14px;
+  margin: 0;
+}
+
+/* Responsive Design */
+@media (max-width: 1200px) {
+  .admin-main-content {
+    grid-template-columns: 1fr 350px;
+  }
+}
+
+@media (max-width: 768px) {
+  .admin-main-content {
+    grid-template-columns: 1fr;
+  }
+  
+  .admin-sidebar {
+    order: -1;
+  }
+}
+
