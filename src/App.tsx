@@ -7,11 +7,6 @@ import HomePage from './assets/components/HomePage';
 import type { User } from './types/User';
 
 type TabType = 'login' | 'register';
-
-interface HomePageProps {
-  user: User;
-  onLogout: () => void;
-}
 function App() {
   const [tab, setTab] = useState<TabType>('register');
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);

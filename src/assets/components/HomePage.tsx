@@ -1,10 +1,6 @@
-import { useState } from 'react';
-import { supabase } from '../../supabaseClient';
+import { useState, useEffect } from 'react';
 import type { User } from '../../types/User';
-interface HomePageProps {
-  user: User;
-  onLogout: () => void;
-}
+import logoImage from '../../assets/logo.jpeg';
 
 interface HomePageProps {
   user: User;
@@ -12,45 +8,118 @@ interface HomePageProps {
 }
 
 export default function HomePage({ user, onLogout }: HomePageProps) {
-  const handleLogout = async () => {
-    // Clear any session data if needed
-    onLogout();
-  };
+  const [showDocuments, setShowDocuments] = useState(false);
+  const [showNotification, setShowNotification] = useState(true);
+
+  useEffect(() => {
+    // Auto-hide notification after 5 seconds
+    const timer = setTimeout(() => {
+      setShowNotification(false);
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, []);
 
   return (
-    <div className="homepage-container" dir="rtl">
-      <div className="homepage-header">
-        <h1>ברוך הבא, {user.name}!</h1>
-        <button onClick={handleLogout} className="logout-btn">
-          התנתק
-        </button>
-      </div>
-      
-      <div className="homepage-content">
-        <div className="user-info-card">
-          <h2>פרטי המשתמש</h2>
-          <div className="info-item">
-            <span className="info-label">שם:</span>
-            <span className="info-value">{user.name}</span>
+    <div className="patient-homepage" dir="rtl">
+      {/* Top Header */}
+      <header className="homepage-header-nav">
+        <div className="header-logo-section">
+          <img src={logoImage} alt="DocuMed Logo" className="header-logo" />
+          <div className="header-branding">
+            <h1 className="header-title">DocuMed</h1>
+            <p className="header-tagline">ניהול מסמכים רפואיים</p>
           </div>
-          <div className="info-item">
-            <span className="info-label">אימייל:</span>
-            <span className="info-value">{user.email}</span>
-          </div>
-          {user.phon && (
-            <div className="info-item">
-              <span className="info-label">טלפון:</span>
-              <span className="info-value">{user.phon}</span>
+        </div>
+        <div className="header-user-section">
+          <div className="user-profile">
+            <span className="user-icon">👤</span>
+            <div className="user-info">
+              <div className="user-name">{user.name}</div>
+              <div className="user-type">מטופל</div>
             </div>
-          )}
+          </div>
+          <button className="nav-arrow" onClick={onLogout}>←</button>
         </div>
-        
-        <div className="welcome-message">
-          <p>התחברת בהצלחה למערכת DocuMed</p>
-          <p>כאן תוכל לנהל את המסמכים הרפואיים שלך</p>
+      </header>
+
+      {/* Main Content */}
+      <main className="homepage-main">
+        {/* Welcome Section */}
+        <div className="welcome-section">
+          <h2 className="welcome-title">שלום, {user.name}</h2>
+          <p className="welcome-subtitle">נהלו את המסמכים הרפואיים שלכם</p>
         </div>
-      </div>
+
+        {/* Summary Cards */}
+        <div className="summary-cards">
+          <div className="summary-card">
+            <div className="card-icon">📄</div>
+            <div className="card-content">
+              <div className="card-label">החודש</div>
+              <div className="card-value">1</div>
+            </div>
+          </div>
+          <div className="summary-card">
+            <div className="card-icon">📄</div>
+            <div className="card-content">
+              <div className="card-label">סה"כ מסמכים</div>
+              <div className="card-value">2</div>
+            </div>
+          </div>
+        </div>
+
+        {/* Content Grid */}
+        <div className="content-grid">
+          {/* Left Side - My Documents */}
+          <div className="documents-section">
+            <div 
+              className="documents-header"
+              onClick={() => setShowDocuments(!showDocuments)}
+            >
+              <span className="documents-icon">📁</span>
+              <span className="documents-title">המסמכים שלי</span>
+              <span className={`documents-chevron ${showDocuments ? 'open' : ''}`}>▼</span>
+            </div>
+            {showDocuments && (
+              <div className="documents-list">
+                <p className="empty-state">אין מסמכים להצגה</p>
+              </div>
+            )}
+          </div>
+
+          {/* Right Side - Upload Section */}
+          <div className="upload-section">
+            <div className="upload-card">
+              <h3 className="upload-title">
+                <span className="upload-icon">↑</span>
+                העלאת מסמך חדש
+              </h3>
+              <div className="upload-zone">
+                <div className="upload-icon-large">↑</div>
+                <p className="upload-text">גררו קובץ או לחצו לבחירה</p>
+                <p className="upload-formats">PDF, Word, או תמונות</p>
+                <p className="upload-size">(עד 10MB)</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      {/* Success Notification */}
+      {showNotification && (
+        <div className="success-notification">
+          <div className="notification-content">
+            <span className="notification-text">התחברת בהצלחה</span>
+            <span className="notification-welcome">ברוך הבא!</span>
+          </div>
+          <button 
+            className="notification-close"
+            onClick={() => setShowNotification(false)}
+          >
+            ×
+          </button>
+        </div>
+      )}
     </div>
   );
 }
-

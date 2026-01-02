@@ -2,9 +2,6 @@ import { useState } from 'react';
 import { supabase } from '../../supabaseClient';
 import type { User } from '../../types/User';
 
-/**
- * User record from public.users table
- */
 
 
 interface LoginFormProps {
@@ -33,9 +30,7 @@ export default function LoginForm({ onSuccess, onError }: LoginFormProps) {
     setLoading(true);
 
     try {
-      /**
-       * 1️⃣ Authenticate user via Supabase Auth
-       */
+    
       const { data: authData, error: authError } =
         await supabase.auth.signInWithPassword({
           email: formData.email,
@@ -55,23 +50,16 @@ export default function LoginForm({ onSuccess, onError }: LoginFormProps) {
         return;
       }
 
-      /**
-       * 2️⃣ Fetch user profile from public.users table
-       * (linked by auth.users.id)
-       */
       const { data: userData, error: userError } = await supabase
         .from('users')
         .select('id, name, email, phon')
-        .eq('id', authData.user.id)
+        .eq('email', formData.email)
         .single();
 
       if (userError) {
         throw userError;
       }
 
-      /**
-       * 3️⃣ Success — return clean user object
-       */
       onSuccess(userData);
 
     } catch (error: any) {
