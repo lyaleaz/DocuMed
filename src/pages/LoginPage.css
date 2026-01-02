@@ -1,0 +1,219 @@
+/* Login Page Styles */
+
+.login-page-container {
+  min-height: 100vh;
+  width: 100vw;
+  display: flex !important;
+  flex-direction: column !important;
+  justify-content: center !important; 
+  align-items: center !important;    
+  background-color: #f9fafb;
+  box-sizing: border-box;
+}
+
+.login-center-wrapper {
+  width: 100%;
+  max-width: 400px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 20px;
+}
+
+.login-logo-container {
+  margin-bottom: 1rem;
+}
+
+.login-main-logo {
+  width: 250px;
+  height: 250px;
+  object-fit: contain;
+  border-radius: 8px;
+}
+
+.login-branding {
+  text-align: center;
+  margin-bottom: 24px;
+}
+
+.login-tagline {
+  font-size: 14px;
+  color: #6b7280;
+  margin: 0;
+}
+
+.login-auth-card {
+  background: white;
+  border-radius: 16px;
+  padding: 32px;
+  width: 100%;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.05);
+}
+
+.login-welcome-text {
+  text-align: center;
+  margin-bottom: 24px;
+}
+
+.login-welcome-text h2 { 
+  margin: 0; 
+  font-size: 22px; 
+  color: #111827; 
+  font-weight: 700;
+}
+
+.login-welcome-text p { 
+  margin: 8px 0 0; 
+  font-size: 14px; 
+  color: #6b7280; 
+}
+
+.login-tabs {
+  display: flex;
+  background: #f3f4f6;
+  padding: 4px;
+  border-radius: 8px;
+  margin-bottom: 24px;
+}
+
+.login-tab-btn {
+  flex: 1;
+  border: none;
+  padding: 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-weight: 600;
+  transition: 0.3s;
+  background: transparent;
+  color: #6b7280;
+  font-size: 14px;
+}
+
+.login-tab-btn.active {
+  background: white;
+  color: #111827;
+  box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+}
+
+.login-message {
+  padding: 12px 16px;
+  border-radius: 8px;
+  margin-bottom: 16px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.login-message.success {
+  background-color: #d1fae5;
+  color: #065f46;
+  border: 1px solid #34d399;
+}
+
+.login-message.error {
+  background-color: #fee2e2;
+  color: #991b1b;
+  border: 1px solid #ef4444;
+}
+
+/* Generic form class names for form components (LoginForm and RegistrationForm) */
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.input-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.input-group label { 
+  font-size: 14px; 
+  font-weight: 500; 
+  color: #374151; 
+}
+
+.input-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.input-field {
+  width: 100%;
+  padding: 12px 40px 12px 12px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  box-sizing: border-box;
+  text-align: right;
+  font-size: 14px;
+}
+
+.input-field:focus {
+  outline: none;
+  border-color: #14b8a6;
+}
+
+.input-icon {
+  position: absolute;
+  right: 12px;
+  font-size: 18px;
+  pointer-events: none;
+}
+
+.submit-btn {
+  background: #14b8a6;
+  color: white;
+  border: none;
+  padding: 14px;
+  border-radius: 8px;
+  font-weight: 600;
+  cursor: pointer;
+  margin-top: 8px;
+  font-size: 16px;
+  transition: background 0.3s;
+}
+
+.submit-btn:hover {
+  background: #0d9488;
+}
+
+.submit-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.user-type-selector {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 24px;
+}
+
+.user-type-btn {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  background: white;
+  cursor: pointer;
+  transition: all 0.3s;
+  font-weight: 600;
+  color: #374151;
+  font-size: 14px;
+}
+
+.user-type-btn.active {
+  background: #34d399;
+  border-color: #34d399;
+  color: white;
+}
+
+.user-type-icon {
+  font-size: 24px;
+}
