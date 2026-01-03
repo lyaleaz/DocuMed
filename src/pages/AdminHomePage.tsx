@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
-import './HomePage.css';
+import './AdminHomePage.css';
 import logoImage from '../assets/logo.jpeg';
+import { supabase } from '../supabaseClient';
 import type { User } from '../types/User';
 
 interface AdminHomePageProps {
@@ -8,127 +9,183 @@ interface AdminHomePageProps {
   onLogout?: () => void;
 }
 
+interface Patient {
+  id: string;
+  name: string;
+  phone: string;
+  email: string;
+}
+
 export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
-  const [showNotification, setShowNotification] = useState(true);
+  const [selectedPatient, setSelectedPatient] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [patients, setPatients] = useState<Patient[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    // Auto-hide notification after 5 seconds
-    const timer = setTimeout(() => {
-      setShowNotification(false);
-    }, 5000);
-    return () => clearTimeout(timer);
-  }, []);
-
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
     if (onLogout) {
       onLogout();
     }
   };
 
+  useEffect(() => {
+    const fetchUsers = async () => {
+      try {
+        setLoading(true);
+        const { data, error: fetchError } = await supabase
+          .from('users')
+          .select('id, name, email, phon')
+          .order('name', { ascending: true });
+
+        if (fetchError) {
+          throw fetchError;
+        }
+
+        if (data) {
+          const mappedPatients: Patient[] = data.map(user => ({
+            id: user.id.toString(),
+            name: user.name || 'ללא שם',
+            phone: user.phon || 'ללא טלפון',
+            email: user.email || 'ללא אימייל'
+          }));
+          setPatients(mappedPatients);
+        }
+      } catch (err: any) {
+        console.error('Error fetching users:', err);
+        setError(err.message || 'שגיאה בטעינת המשתמשים');
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchUsers();
+  }, []);
+
+  const filteredPatients = patients.filter(patient => 
+    patient.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+    patient.phone.includes(searchQuery) ||
+    patient.email.toLowerCase().includes(searchQuery.toLowerCase())
+  );
+
+  const handlePatientSelect = (patientId: string) => {
+    setSelectedPatient(patientId);
+  };
+
   return (
-    <div className="homepage-container" dir="rtl">
-      {/* Top Header */}
-      <header className="homepage-header-nav">
-        <div className="header-logo-section">
-          <img src={logoImage} alt="DocuMed Logo" className="header-logo" />
-          <div className="header-branding">
-            <h1 className="header-title">DocuMed</h1>
-            <p className="header-tagline">ניהול מסמכים רפואיים - מנהל מערכת</p>
+    <div className="admin-homepage-container" dir="rtl">
+      {}
+      <header className="admin-header-nav">
+        <div className="admin-header-left">
+          <button className="back-arrow-btn">←</button>
+          <div className="clinic-info">
+            <span className="clinic-name">כללית</span>
+            <span className="clinic-type">מרפאה</span>
+            <span className="clinic-icon">📄</span>
           </div>
         </div>
-        <div className="header-user-section">
-          <div className="user-profile">
-            <span className="user-icon">👤</span>
-            <div className="user-info">
-              <div className="user-name">{user.name}</div>
-              <div className="user-type">מנהל מערכת</div>
-            </div>
+        <div className="admin-header-right">
+          <img src={logoImage} alt="DocuMed Logo" className="admin-header-logo" />
+          <div className="admin-header-branding">
+            <h1 className="admin-header-title">DocuMed</h1>
+            <p className="admin-header-tagline">ניהול מסמכים רפואיים</p>
           </div>
-          {onLogout && (
-            <button className="nav-arrow" onClick={handleLogout}>←</button>
-          )}
+          <button className="admin-logout-btn" onClick={handleLogout} title="התנתק">
+            התנתק
+          </button>
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="homepage-main">
-        {/* Welcome Section */}
-        <div className="welcome-section">
-          <h2 className="welcome-title">שלום, {user.name}</h2>
-          <p className="welcome-subtitle">לוח בקרה למנהל מערכת</p>
+      {}
+      <main className="admin-main-content">
+        {/* Left Side - Document Viewer */}
+        <div className="admin-document-viewer">
+          {!selectedPatient ? (
+            <div className="select-patient-card">
+              <div className="select-patient-icon">📄</div>
+              <h2 className="select-patient-title">בחרו מטופל</h2>
+              <p className="select-patient-text">
+                בחרו מטופל מהרשימה כדי לצפות במסמכים שלו
+              </p>
+            </div>
+          ) : (
+            <div className="patient-documents-viewer">
+              <p className="empty-state">אין מסמכים להצגה</p>
+            </div>
+          )}
         </div>
 
-        {/* Summary Cards */}
-        <div className="summary-cards">
-          <div className="summary-card">
-            <div className="card-icon">👥</div>
-            <div className="card-content">
-              <div className="card-label">סה"כ משתמשים</div>
-              <div className="card-value">0</div>
-            </div>
-          </div>
-          <div className="summary-card">
-            <div className="card-icon">📄</div>
-            <div className="card-content">
-              <div className="card-label">סה"כ מסמכים</div>
-              <div className="card-value">0</div>
-            </div>
-          </div>
-          <div className="summary-card">
-            <div className="card-icon">🏥</div>
-            <div className="card-content">
-              <div className="card-label">מרפאות</div>
-              <div className="card-value">0</div>
-            </div>
-          </div>
-        </div>
-
-        {/* Admin Content Grid */}
-        <div className="content-grid">
-          {/* Left Side - Users Management */}
-          <div className="documents-section">
-            <div className="documents-header">
-              <span className="documents-icon">👥</span>
-              <span className="documents-title">ניהול משתמשים</span>
-            </div>
-            <div className="documents-list">
-              <p className="empty-state">אין משתמשים להצגה</p>
-            </div>
+        {}
+        <div className="admin-sidebar">
+          {}
+          <div className="admin-welcome-section">
+            <h2 className="admin-welcome-title">שלום, {user.name}</h2>
+            <p className="admin-welcome-subtitle">צפו ונהלו מסמכי מטופלים</p>
           </div>
 
-          {/* Right Side - System Settings */}
-          <div className="upload-section">
-            <div className="upload-card">
-              <h3 className="upload-title">
-                <span className="upload-icon">⚙️</span>
-                הגדרות מערכת
-              </h3>
-              <div className="upload-zone">
-                <div className="upload-icon-large">⚙️</div>
-                <p className="upload-text">ניהול הגדרות המערכת</p>
-                <p className="upload-formats">הרשאות, תצורה, ועוד</p>
+          {}
+          <div className="admin-card">
+            <div className="admin-card-header">
+              <span className="admin-card-icon">👥</span>
+              <span className="admin-card-title">מטופלים ({filteredPatients.length})</span>
+            </div>
+            <div className="patient-search-section">
+              <button className="add-patient-btn">👤+</button>
+              <div className="search-input-wrapper">
+                <span className="search-icon">🔍</span>
+                <input
+                  type="text"
+                  className="patient-search-input"
+                  placeholder="חיפוש לפי אימייל, שם או טלפון"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
               </div>
+            </div>
+            <div className="patient-list">
+              {loading ? (
+                <p className="empty-state">טוען משתמשים...</p>
+              ) : error ? (
+                <p className="empty-state" style={{ color: '#ef4444' }}>{error}</p>
+              ) : filteredPatients.length === 0 ? (
+                <p className="empty-state">לא נמצאו משתמשים</p>
+              ) : (
+                filteredPatients.map(patient => (
+                  <div
+                    key={patient.id}
+                    className={`patient-item ${selectedPatient === patient.id ? 'selected' : ''}`}
+                    onClick={() => handlePatientSelect(patient.id)}
+                  >
+                    <div className="patient-item-info">
+                      <div className="patient-item-name">{patient.name}</div>
+                      <div className="patient-item-phone">{patient.phone}</div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          {}
+          <div className="admin-card">
+            <div className="admin-card-header">
+              <span className="admin-card-icon">📄</span>
+              <span className="admin-card-title">מסמכים של המטופל הנבחר</span>
+            </div>
+            <div className="patient-documents-list">
+              {selectedPatient ? (
+                <div className="documents-empty">
+                  <div className="documents-divider">─</div>
+                  <p className="empty-state">אין מסמכים להצגה</p>
+                </div>
+              ) : (
+                <p className="empty-state">בחרו מטופל כדי לראות מסמכים</p>
+              )}
             </div>
           </div>
         </div>
       </main>
-
-      {/* Success Notification */}
-      {showNotification && (
-        <div className="success-notification">
-          <div className="notification-content">
-            <span className="notification-text">התחברת בהצלחה כמנהל</span>
-            <span className="notification-welcome">ברוך הבא!</span>
-          </div>
-          <button 
-            className="notification-close"
-            onClick={() => setShowNotification(false)}
-          >
-            ×
-          </button>
-        </div>
-      )}
     </div>
   );
 }
-
