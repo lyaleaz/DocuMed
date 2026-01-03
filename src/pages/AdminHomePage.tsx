@@ -91,11 +91,9 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
             <h1 className="admin-header-title">DocuMed</h1>
             <p className="admin-header-tagline">ניהול מסמכים רפואיים</p>
           </div>
-          {onLogout && (
-            <button className="admin-logout-btn" onClick={handleLogout} title="התנתק">
-              התנתק
-            </button>
-          )}
+          <button className="admin-logout-btn" onClick={handleLogout} title="התנתק">
+            התנתק
+          </button>
         </div>
       </header>
 
