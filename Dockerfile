@@ -13,8 +13,7 @@ RUN npm ci
 COPY . .
 
 # Build the application
-RUN npm run build
-
+RUN npx vite build
 # Production stage
 FROM node:24.12.0-alpine
 
