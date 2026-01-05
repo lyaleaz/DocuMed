@@ -6,7 +6,6 @@ afterEach(() => {
   cleanup()
 })
 
-// 🔹 mock fetch (חובה ל-Supabase)
 globalThis.fetch = vi.fn(() =>
   Promise.resolve({
     ok: true,
@@ -15,7 +14,6 @@ globalThis.fetch = vi.fn(() =>
 )
 
 
-// 🔹 mock matchMedia (מונע קריסות jsdom)
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
   value: vi.fn().mockImplementation((query) => ({
