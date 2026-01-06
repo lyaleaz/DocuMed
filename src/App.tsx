@@ -44,11 +44,11 @@ function App() {
 
   // If user is logged in, show appropriate homepage based on role
   if (user) {
-    // Check if user is admin
-    if (user.role === 'admin') {
+    // Admin or clinic users go to the clinic/admin homepage
+    if (user.role === 'admin' || user.role === 'clinic') {
       return <AdminHomePage user={user} onLogout={handleLogout} />;
     }
-    // Regular user homepage
+    // Regular patient homepage
     return <HomePage user={user} onLogout={handleLogout} />;
   }
 

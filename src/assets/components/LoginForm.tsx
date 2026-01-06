@@ -50,17 +50,47 @@ export default function LoginForm({ onSuccess, onError }: LoginFormProps) {
         return;
       }
 
+      // 1. Try to find a regular user record
       const { data: userData, error: userError } = await supabase
         .from('users')
         .select('id, name, email, phon, role')
         .eq('email', formData.email)
-        .single();
+        .maybeSingle();
 
       if (userError) {
         throw userError;
       }
 
-      onSuccess(userData);
+      if (userData) {
+        onSuccess(userData as User);
+        return;
+      }
+
+      // 2. If not found in users, try logging in as a clinic
+      const { data: clinicData, error: clinicError } = await supabase
+        .from('clinic')
+        .select('id, "clinic-name", email, phone_number')
+        .eq('email', formData.email)
+        .maybeSingle();
+
+      if (clinicError) {
+        throw clinicError;
+      }
+
+      if (!clinicData) {
+        onError('משתמש לא נמצא');
+        return;
+      }
+
+      const clinicUser: User = {
+        id: clinicData.id,
+        name: clinicData['clinic-name'] || 'מרפאה',
+        email: clinicData.email,
+        phon: clinicData.phone_number ? String(clinicData.phone_number) : null,
+        role: 'clinic',
+      };
+
+      onSuccess(clinicUser);
 
     } catch (error: any) {
       console.error('Login error:', error);
