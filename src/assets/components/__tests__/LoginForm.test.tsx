@@ -10,13 +10,7 @@ vi.mock('../../../supabaseClient', () => ({
     auth: {
       signInWithPassword: vi.fn(),
     },
-    from: vi.fn(() => ({
-      select: vi.fn(() => ({
-        eq: vi.fn(() => ({
-          single: vi.fn(),
-        })),
-      })),
-    })),
+    from: vi.fn(),
   },
 }));
 
@@ -71,7 +65,7 @@ describe('LoginForm', () => {
       vi.mocked(supabase.from).mockReturnValue({
         select: vi.fn().mockReturnValue({
           eq: vi.fn().mockReturnValue({
-            single: vi.fn().mockResolvedValue(mockDbResponse),
+            maybeSingle: vi.fn().mockResolvedValue(mockDbResponse),
           }),
         }),
       } as any);
@@ -134,7 +128,7 @@ describe('LoginForm', () => {
       vi.mocked(supabase.from).mockReturnValue({
         select: vi.fn().mockReturnValue({
           eq: vi.fn().mockReturnValue({
-            single: vi.fn().mockResolvedValue(mockDbResponse),
+            maybeSingle: vi.fn().mockResolvedValue(mockDbResponse),
           }),
         }),
       } as any);
@@ -270,7 +264,7 @@ describe('LoginForm', () => {
     vi.mocked(supabase.from).mockReturnValue({
       select: vi.fn().mockReturnValue({
         eq: vi.fn().mockReturnValue({
-          single: vi.fn().mockResolvedValue(mockDbError),
+          maybeSingle: vi.fn().mockResolvedValue(mockDbError),
         }),
       }),
     } as any);
@@ -329,7 +323,7 @@ describe('LoginForm', () => {
     vi.mocked(supabase.from).mockReturnValue({
       select: vi.fn().mockReturnValue({
         eq: vi.fn().mockReturnValue({
-          single: vi.fn().mockResolvedValue(mockDbResponse),
+          maybeSingle: vi.fn().mockResolvedValue(mockDbResponse),
         }),
       }),
     } as any);
@@ -349,6 +343,101 @@ describe('LoginForm', () => {
 
     // Resolve the promise
     resolveAuth!(mockAuthData);
+  });
+
+  describe('Clinic Login', () => {
+    it('should successfully login a clinic when not found in users table', async () => {
+      const user = userEvent.setup();
+      const mockAuthUser = {
+        id: '789',
+        email: 'clinic@example.com',
+      };
+
+      const mockAuthData = {
+        data: {
+          user: mockAuthUser,
+          session: {
+            access_token: 'token',
+          },
+        },
+        error: null,
+      };
+
+      const usersMaybeSingle = vi.fn().mockResolvedValue({
+        data: null,
+        error: null,
+      });
+
+      const clinicRow = {
+        id: 999,
+        'clinic-name': 'Clinic Name',
+        email: 'clinic@example.com',
+        phone_number: 526247855,
+      };
+
+      const clinicMaybeSingle = vi.fn().mockResolvedValue({
+        data: clinicRow,
+        error: null,
+      });
+
+      vi.mocked(supabase.auth.signInWithPassword).mockResolvedValue(mockAuthData as any);
+
+      vi.mocked(supabase.from).mockImplementation((table: string) => {
+        if (table === 'users') {
+          return {
+            select: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                maybeSingle: usersMaybeSingle,
+              }),
+            }),
+          } as any;
+        }
+
+        if (table === 'clinic') {
+          return {
+            select: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                maybeSingle: clinicMaybeSingle,
+              }),
+            }),
+          } as any;
+        }
+
+        return {} as any;
+      });
+
+      render(<LoginForm onSuccess={mockOnSuccess} onError={mockOnError} />);
+
+      await user.type(screen.getByLabelText(/אימייל/i), 'clinic@example.com');
+      await user.type(screen.getByLabelText(/סיסמה/i), 'clinic123');
+
+      const submitButton = screen.getByRole('button', { name: /התחברות/i });
+      await user.click(submitButton);
+
+      await waitFor(() => {
+        expect(supabase.auth.signInWithPassword).toHaveBeenCalledWith({
+          email: 'clinic@example.com',
+          password: 'clinic123',
+        });
+      });
+
+      await waitFor(() => {
+        expect(usersMaybeSingle).toHaveBeenCalled();
+        expect(clinicMaybeSingle).toHaveBeenCalled();
+      });
+
+      await waitFor(() => {
+        expect(mockOnSuccess).toHaveBeenCalledWith({
+          id: 999,
+          name: 'Clinic Name',
+          email: 'clinic@example.com',
+          phon: String(clinicRow.phone_number),
+          role: 'clinic',
+        });
+      });
+
+      expect(mockOnError).not.toHaveBeenCalled();
+    });
   });
 });
 
