@@ -11,9 +11,7 @@ vi.mock('../../../supabaseClient', () => ({
     auth: {
       signUp: vi.fn(),
     },
-    from: vi.fn(() => ({
-      insert: vi.fn(),
-    })),
+    from: vi.fn(),
   },
 }));
 
@@ -44,6 +42,70 @@ describe('RegistrationForm - Patient Signup', () => {
 
     const patientButton = screen.getByText('מטופל').closest('button');
     expect(patientButton).toHaveClass('active');
+  });
+
+  it('should successfully sign up a clinic and upsert into clinic table', async () => {
+    const user = userEvent.setup();
+
+    const mockAuthData = {
+      data: {
+        user: { id: 'clinic-user-id', email: 'clinic@example.com' },
+        session: null,
+      },
+      error: null,
+    };
+
+    const upsertMock = vi.fn().mockReturnValue({
+      select: vi.fn().mockReturnValue({
+        single: vi.fn().mockResolvedValue({
+          data: { id: 'clinic-row-id' },
+          error: null,
+        }),
+      }),
+    });
+
+    vi.mocked(supabase.auth.signUp).mockResolvedValue(mockAuthData as any);
+    vi.mocked(supabase.from).mockReturnValue({
+      upsert: upsertMock,
+    } as any);
+
+    render(<RegistrationForm onSuccess={mockOnSuccess} onError={mockOnError} />);
+
+    // Switch to clinic user type
+    const clinicButton = screen.getByText('מרפאה').closest('button');
+    await user.click(clinicButton!);
+
+    // Fill in the clinic registration form
+    await user.type(screen.getByLabelText(/שם המרפאה/i), 'Clinic Name');
+    await user.type(screen.getByLabelText(/אימייל/i), 'clinic@example.com');
+    await user.type(screen.getByLabelText(/טלפון המרפאה/i), '052-1234567');
+    await user.type(screen.getByLabelText(/כתובת המרפאה/i), 'Tel Aviv');
+    await user.type(screen.getByLabelText(/סיסמה/i), 'password123');
+
+    const submitButton = screen.getByRole('button', { name: /הרשמה/i });
+    await user.click(submitButton);
+
+    await waitFor(() => {
+      expect(supabase.auth.signUp).toHaveBeenCalledWith({
+        email: 'clinic@example.com',
+        password: 'password123',
+        options: {
+          data: {
+            full_name: 'Clinic Name',
+            user_type: 'clinic',
+          },
+        },
+      });
+    });
+
+    await waitFor(() => {
+      expect(supabase.from).toHaveBeenCalledWith('clinic');
+      expect(upsertMock).toHaveBeenCalled();
+    });
+
+    await waitFor(() => {
+      expect(mockOnSuccess).toHaveBeenCalled();
+    });
   });
 
   it('should allow switching between patient and clinic user types', async () => {

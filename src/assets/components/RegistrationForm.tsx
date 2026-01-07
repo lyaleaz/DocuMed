@@ -13,6 +13,7 @@ interface FormData {
   email: string;
   phone: string;
   password: string;
+  address?: string;
 }
 
 export default function RegistrationForm({ onSuccess, onError }: RegistrationFormProps) {
@@ -22,7 +23,8 @@ export default function RegistrationForm({ onSuccess, onError }: RegistrationFor
     fullName: '',
     email: '',
     phone: '',
-    password: ''
+    password: '',
+    address: ''
   });
 
   const handleInputChange = (field: keyof FormData, value: string) => {
@@ -50,10 +52,10 @@ export default function RegistrationForm({ onSuccess, onError }: RegistrationFor
 
       if (authError) throw authError;
 
-      // 2. INSERT into your public 'users' table
+      // 2. INSERT into your public 'users' table for patients
       // Note: We DO NOT include the password here. 
       // We use the ID from the auth signup to link the two records.
-      if (authData.user) {
+      if (authData.user && userType === 'patient') {
         const { error: dbError } = await supabase
           .from('users')
           .insert([
@@ -69,12 +71,51 @@ export default function RegistrationForm({ onSuccess, onError }: RegistrationFor
         if (dbError) throw dbError;
       }
 
+      // 3. For clinics (מרפאה) - upsert into `clinics` table
+      if (userType === 'clinic') {
+        // Convert phone string to numeric value (int) if possible
+        const numericPhone =
+          formData.phone && formData.phone.trim() !== ''
+            ? parseInt(formData.phone.replace(/\D/g, ''), 10)
+            : null;
+
+        const { data: clinicData, error: clinicError } = await supabase
+          .from('clinic')
+          .upsert(
+            {
+              'clinic-name': formData.fullName, // using fullName field as clinic name
+              email: formData.email,
+              phone_number: numericPhone,
+              address: formData.address || '',
+            },
+            {
+              onConflict: 'clinic-name',
+            }
+          )
+          .select('id')
+          .single();
+
+        if (clinicError) {
+          throw clinicError;
+        }
+
+        // Build the required JSON response object
+        const response = {
+          clinic_id: clinicData?.id,
+          message: 'Clinic added .',
+        };
+
+        // You can handle this object as needed in the UI; for now we log it
+        console.log('Clinic upsert response:', response);
+      }
+
       // Reset form
       setFormData({
         fullName: '',
         email: '',
         phone: '',
-        password: ''
+        password: '',
+        address: ''
       });
 
       onSuccess();
@@ -111,13 +152,15 @@ export default function RegistrationForm({ onSuccess, onError }: RegistrationFor
 
       <form className="auth-form" onSubmit={handleSignup}>
         <div className="input-group">
-          <label htmlFor="fullName">שם מלא</label>
+          <label htmlFor="fullName">
+            {userType === 'clinic' ? 'שם המרפאה' : 'שם מלא'}
+          </label>
           <div className="input-wrapper">
             <input
               type="text"
               id="fullName"
               className="input-field"
-              placeholder="ישראל ישראלי"
+              placeholder={userType === 'clinic' ? 'שם המרפאה' : 'ישראל ישראלי'}
               value={formData.fullName}
               onChange={(e) => handleInputChange('fullName', e.target.value)}
               required
@@ -146,7 +189,9 @@ export default function RegistrationForm({ onSuccess, onError }: RegistrationFor
         </div>
 
         <div className="input-group">
-          <label htmlFor="phone">טלפון (אופציונלי)</label>
+          <label htmlFor="phone">
+            {userType === 'clinic' ? 'טלפון המרפאה' : 'טלפון (אופציונלי)'}
+          </label>
           <div className="input-wrapper">
             <input
               type="tel"
@@ -161,6 +206,25 @@ export default function RegistrationForm({ onSuccess, onError }: RegistrationFor
             <span className="input-icon">📞</span>
           </div>
         </div>
+
+        {userType === 'clinic' && (
+          <div className="input-group">
+            <label htmlFor="address">כתובת המרפאה</label>
+            <div className="input-wrapper">
+              <input
+                type="text"
+                id="address"
+                className="input-field"
+                placeholder="רחוב, עיר"
+                value={formData.address}
+                onChange={(e) => handleInputChange('address', e.target.value)}
+                disabled={loading}
+                required
+              />
+              <span className="input-icon">📍</span>
+            </div>
+          </div>
+        )}
         
         <div className="input-group">
           <label htmlFor="password">סיסמה</label>

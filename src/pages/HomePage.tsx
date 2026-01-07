@@ -2,15 +2,26 @@ import { useState, useEffect } from 'react';
 import './HomePage.css';
 import logoImage from '../assets/logo.jpeg';
 import type { User } from '../types/User';
+import { supabase } from '../supabaseClient';
 
 interface HomePageProps {
   user: User;
   onLogout?: () => void;
+  onNavigateToJoinClinic?: () => void;
 }
 
-export default function HomePage({ user, onLogout }: HomePageProps) {
+interface Clinic {
+  id: number | string;
+  name: string;
+  address?: string | null;
+}
+
+export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: HomePageProps) {
   const [showDocuments, setShowDocuments] = useState(false);
   const [showNotification, setShowNotification] = useState(true);
+  const [clinics, setClinics] = useState<Clinic[]>([]);
+  const [clinicsLoading, setClinicsLoading] = useState(true);
+  const [clinicsError, setClinicsError] = useState<string | null>(null);
 
   useEffect(() => {
     // Auto-hide notification after 5 seconds
@@ -18,6 +29,38 @@ export default function HomePage({ user, onLogout }: HomePageProps) {
       setShowNotification(false);
     }, 5000);
     return () => clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    const fetchClinics = async () => {
+      try {
+        setClinicsLoading(true);
+        const { data, error } = await supabase
+          .from('clinic')
+          .select('id, "clinic-name", address')
+          .order('clinic-name', { ascending: true });
+
+        if (error) {
+          throw error;
+        }
+
+        if (data) {
+          const mapped: Clinic[] = data.map((row: any) => ({
+            id: row.id,
+            name: row['clinic-name'] ?? 'מרפאה',
+            address: row.address ?? null,
+          }));
+          setClinics(mapped);
+        }
+      } catch (err: any) {
+        console.error('Error fetching clinics:', err);
+        setClinicsError(err.message || 'שגיאה בטעינת המרפאות');
+      } finally {
+        setClinicsLoading(false);
+      }
+    };
+
+    fetchClinics();
   }, []);
 
   const handleLogout = () => {
@@ -56,7 +99,9 @@ export default function HomePage({ user, onLogout }: HomePageProps) {
         {/* Welcome Section */}
         <div className="welcome-section">
           <h2 className="welcome-title">שלום, {user.name}</h2>
-          <p className="welcome-subtitle">נהלו את המסמכים הרפואיים שלכם</p>
+          <p className="welcome-subtitle">
+            בחרו מרפאה לשליחת מסמך רפואי, ולאחר מכן העלו את המסמך בעמוד הבא
+          </p>
         </div>
 
         {/* Summary Cards */}
@@ -75,6 +120,15 @@ export default function HomePage({ user, onLogout }: HomePageProps) {
               <div className="card-value">2</div>
             </div>
           </div>
+          {onNavigateToJoinClinic && (
+            <div className="summary-card join-clinic-card-button" onClick={onNavigateToJoinClinic}>
+              <div className="card-icon">🏥</div>
+              <div className="card-content">
+                <div className="card-label">הצטרף למרפאה</div>
+                <div className="card-value">Join</div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Content Grid */}
@@ -96,18 +150,36 @@ export default function HomePage({ user, onLogout }: HomePageProps) {
             )}
           </div>
 
-          {/* Right Side - Upload Section */}
+          {/* Right Side - Simple clinic list */}
           <div className="upload-section">
-            <div className="upload-card">
-              <h3 className="upload-title">
-                <span className="upload-icon">↑</span>
-                העלאת מסמך חדש
-              </h3>
-              <div className="upload-zone">
-                <div className="upload-icon-large">↑</div>
-                <p className="upload-text">גררו קובץ או לחצו לבחירה</p>
-                <p className="upload-formats">PDF, Word, או תמונות</p>
-                <p className="upload-size">(עד 10MB)</p>
+            <div className="clinic-selection-card">
+              <div className="clinic-list-container">
+                {clinicsLoading && (
+                  <p className="empty-state">טוען מרפאות...</p>
+                )}
+                {clinicsError && !clinicsLoading && (
+                  <p className="empty-state" style={{ color: '#ef4444' }}>
+                    {clinicsError}
+                  </p>
+                )}
+                {!clinicsLoading && !clinicsError && clinics.length === 0 && (
+                  <p className="empty-state">עדיין לא הוגדרו מרפאות במערכת</p>
+                )}
+                {!clinicsLoading && !clinicsError && clinics.length > 0 && (
+                  <div className="clinic-list-items">
+                    {clinics.map((clinic) => (
+                      <div key={clinic.id} className="clinic-item-display">
+                        <span className="clinic-item-icon">🏥</span>
+                        <div className="clinic-item-info">
+                          <span className="clinic-item-name">{clinic.name}</span>
+                          {clinic.address && (
+                            <span className="clinic-item-address">{clinic.address}</span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           </div>
