@@ -5,13 +5,17 @@ import RegistrationForm from './assets/components/RegistrationForm';
 import LoginForm from './assets/components/LoginForm';
 import HomePage from './pages/HomePage';
 import AdminHomePage from './pages/AdminHomePage';
+import JoinClinicPage from './pages/JoinClinicPage';
 import type { User } from './types/User';
 
 type TabType = 'login' | 'register';
+type PatientPageType = 'home' | 'join-clinic';
+
 function App() {
   const [tab, setTab] = useState<TabType>('register');
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [user, setUser] = useState<User | null>(null);
+  const [patientPage, setPatientPage] = useState<PatientPageType>('home');
 
   const handleLoginSuccess = (userData: User) => {
     setUser(userData);
@@ -48,8 +52,21 @@ function App() {
     if (user.role === 'admin' || user.role === 'clinic') {
       return <AdminHomePage user={user} onLogout={handleLogout} />;
     }
-    // Regular patient homepage
-    return <HomePage user={user} onLogout={handleLogout} />;
+    // Regular patient - show homepage or join clinic page
+    if (patientPage === 'join-clinic') {
+      return (
+        <JoinClinicPage 
+          onBack={() => setPatientPage('home')}
+        />
+      );
+    }
+    return (
+      <HomePage 
+        user={user} 
+        onLogout={handleLogout}
+        onNavigateToJoinClinic={() => setPatientPage('join-clinic')}
+      />
+    );
   }
 
   // Otherwise show login/register page
