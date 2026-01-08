@@ -80,6 +80,7 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadSuccess, setUploadSuccess] = useState(false);
+  const [documentSearchTerm, setDocumentSearchTerm] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -94,7 +95,8 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
   const fetchDocuments = async () => {
     try {
       setDocumentsLoading(true);
-      // Fetch documents using the existing schema: id, name, date-upload, type
+      // Fetch documents using old schema: id, name, date-upload, type
+      // User ID is stored in the file path within the name field: "filename|{user.id}/filename"
       const { data, error } = await supabase
         .from('documents')
         .select('*')
@@ -105,27 +107,50 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
       }
 
       if (data) {
-        // Map to the expected format using existing columns
-        // Parse name field: "filename|storage_path" or just "filename" for old records
-        const mapped: DocumentWithClinic[] = data.map((doc: any) => {
-          const nameParts = (doc.name || 'Unknown').split('|');
-          const fileName = nameParts[0];
-          const storagePath = nameParts[1] || null; // New format has path, old doesn't
-          
-          return {
-            id: doc.id,
-            user_id: user.id, // Use current user ID since there's no user_id column
-            clinic_id: null, // No clinic_id column
-            file_name: fileName,
-            file_path: storagePath || `documents/${doc.id}`, // Use stored path or generate one
-            file_size: null, // No file_size column
-            file_type: doc.type || 'unknown',
-            uploaded_at: doc['date-upload'] ? new Date(doc['date-upload']).toISOString() : new Date().toISOString(),
-            created_at: doc['date-upload'] ? new Date(doc['date-upload']).toISOString() : new Date().toISOString(),
-            clinic_name: undefined,
-            clinic_address: undefined,
-          };
-        });
+        // Map to the expected format using old schema: name, type, date-upload
+        // Parse name field: "filename|storage_path" where storage_path includes user ID
+        // Filter documents by checking if the storage path starts with the user's ID
+        const mapped: DocumentWithClinic[] = data
+          .map((doc: any) => {
+            // Parse name field: "filename|storage_path" or just "filename" for old records
+            const nameParts = (doc.name || 'Unknown').split('|');
+            const fileName = nameParts[0];
+            const storagePath = nameParts[1] || null;
+            
+            // Extract user ID from storage path if it exists
+            // Format: "{user.id}/filename" or "{user.id}_{timestamp}.ext"
+            let docUserId: number | null = null;
+            if (storagePath) {
+              const pathParts = storagePath.split('/');
+              if (pathParts.length > 0) {
+                // Check if first part is a UUID (user.id format) or extract user ID
+                const firstPart = pathParts[0];
+                // If path starts with user.id pattern, try to match
+                // For now, we'll filter by checking if path starts with user.id
+                docUserId = user.id; // Will be filtered below
+              }
+            }
+            
+            return {
+              id: doc.id,
+              user_id: docUserId || user.id, // Use extracted or current user ID
+              clinic_id: null, // No clinic_id in old schema
+              file_name: fileName,
+              file_path: storagePath || `${user.id}/${doc.id}`, // Use stored path or generate one
+              file_size: null, // No file_size in old schema
+              file_type: doc.type || 'unknown',
+              uploaded_at: doc['date-upload'] ? new Date(doc['date-upload']).toISOString() : new Date().toISOString(),
+              created_at: doc['date-upload'] ? new Date(doc['date-upload']).toISOString() : new Date().toISOString(),
+              clinic_name: undefined,
+              clinic_address: undefined,
+            };
+          })
+          // Filter by user ID: check if storage path starts with user.id
+          .filter((doc) => {
+            if (!doc.file_path) return false;
+            // Check if path starts with user.id (format: "{user.id}/..." or "{user.id}_...")
+            return doc.file_path.startsWith(`${user.id}/`) || doc.file_path.startsWith(`${user.id}_`);
+          });
         setDocuments(mapped);
         setTotalDocuments(mapped.length);
 
@@ -265,14 +290,17 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
       console.log('File uploaded successfully:', uploadData);
 
       // Save document metadata to database
-      // Using the existing table schema: id, name, date-upload, type
-      // Store the storage path in the name field: "original_filename|storage_path"
-      const nameWithPath = `${selectedFile.name}|${filePath}`;
+      // Using old schema: name, type, date-upload
+      // User ID is stored in the file path: {user.id}/{filename}
+      // Format: "original_filename|storage_path" where storage_path includes user ID
+      const fileType = selectedFile.type || selectedFile.name.split('.').pop() || 'unknown';
+      const nameWithPath = `${selectedFile.name}|${filePath}`; // filePath already includes user.id
+      
       const { error: dbError } = await supabase
         .from('documents')
         .insert({
-          name: nameWithPath, // Store filename and path together
-          type: selectedFile.type || selectedFile.name.split('.').pop() || 'unknown',
+          name: nameWithPath, // Format: "filename|{user.id}/filename"
+          type: fileType,
           'date-upload': new Date().toISOString().split('T')[0], // Format as YYYY-MM-DD
         });
 
@@ -387,35 +415,58 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
             </div>
             {showDocuments && (
               <div className="documents-list">
+                {/* Search Bar */}
+                <div className="documents-search-wrapper">
+                  <input
+                    type="text"
+                    className="documents-search-input"
+                    placeholder="חיפוש לפי שם קובץ..."
+                    value={documentSearchTerm}
+                    onChange={(e) => setDocumentSearchTerm(e.target.value)}
+                  />
+                  <span className="documents-search-icon">🔍</span>
+                </div>
+                
                 {documentsLoading ? (
                   <p className="empty-state">טוען מסמכים...</p>
-                ) : documents.length === 0 ? (
-                  <p className="empty-state">אין מסמכים להצגה</p>
-                ) : (
-                  <div className="documents-items">
-                    {documents.map((doc) => (
-                      <div key={doc.id} className="document-item">
-                        <span className="document-icon">📄</span>
-                        <div className="document-info">
-                          <div className="document-name">{doc.file_name}</div>
-                          <div className="document-meta">
-                            {doc.clinic_name ? `${doc.clinic_name} • ` : ''}
-                            {doc.uploaded_at && (
-                              <>{new Date(doc.uploaded_at).toLocaleDateString('he-IL')}</>
-                            )}
+                ) : (() => {
+                  // Filter documents by search term
+                  const filteredDocuments = documents.filter((doc) => {
+                    if (!documentSearchTerm.trim()) return true;
+                    const searchTerm = documentSearchTerm.toLowerCase();
+                    return doc.file_name.toLowerCase().includes(searchTerm);
+                  });
+                  
+                  return filteredDocuments.length === 0 ? (
+                    <p className="empty-state">
+                      {documentSearchTerm.trim() ? 'לא נמצאו מסמכים התואמים לחיפוש' : 'אין מסמכים להצגה'}
+                    </p>
+                  ) : (
+                    <div className="documents-items">
+                      {filteredDocuments.map((doc) => (
+                        <div key={doc.id} className="document-item">
+                          <span className="document-icon">📄</span>
+                          <div className="document-info">
+                            <div className="document-name">{doc.file_name}</div>
+                            <div className="document-meta">
+                              {doc.clinic_name ? `${doc.clinic_name} • ` : ''}
+                              {doc.uploaded_at && (
+                                <>{new Date(doc.uploaded_at).toLocaleDateString('he-IL')}</>
+                              )}
+                            </div>
                           </div>
+                          {doc.file_path && (doc.file_path.startsWith(`${user.id}/`) || doc.file_path.includes('/')) ? (
+                            <DocumentDownloadButton filePath={doc.file_path} />
+                          ) : (
+                            <span className="document-download-btn" style={{ opacity: 0.5, cursor: 'not-allowed' }} title="קובץ ישן - אין קישור להורדה">
+                              ⬇️
+                            </span>
+                          )}
                         </div>
-                        {doc.file_path && (doc.file_path.startsWith(`${user.id}/`) || doc.file_path.includes('/')) ? (
-                          <DocumentDownloadButton filePath={doc.file_path} />
-                        ) : (
-                          <span className="document-download-btn" style={{ opacity: 0.5, cursor: 'not-allowed' }} title="קובץ ישן - אין קישור להורדה">
-                            ⬇️
-                          </span>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
+                      ))}
+                    </div>
+                  );
+                })()}
               </div>
             )}
           </div>
