@@ -1,0 +1,307 @@
+import { useState, useRef, useEffect } from 'react';
+import './UploadPage.css';
+import logoImage from '../assets/logo.jpeg';
+import type { User } from '../types/User';
+import type { Clinic } from '../types/Clinic';
+import { supabase } from '../supabaseClient';
+
+interface UploadPageProps {
+  user: User;
+  selectedClinicId?: number | string;
+  onBack: () => void;
+  onUploadSuccess?: () => void;
+}
+
+export default function UploadPage({ user, selectedClinicId, onBack, onUploadSuccess }: UploadPageProps) {
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [selectedClinic, setSelectedClinic] = useState<Clinic | null>(null);
+  const [clinics, setClinics] = useState<Clinic[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadSuccess, setUploadSuccess] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const fetchClinics = async () => {
+      try {
+        const { data, error } = await supabase
+          .from('clinic')
+          .select('id, "clinic-name", address')
+          .order('clinic-name', { ascending: true });
+
+        if (error) throw error;
+
+        if (data) {
+          const mapped: Clinic[] = data.map((row: any) => ({
+            id: row.id,
+            name: row['clinic-name'] ?? 'מרפאה',
+            address: row.address ?? null,
+          }));
+          setClinics(mapped);
+
+          // If a clinic was pre-selected, set it
+          if (selectedClinicId) {
+            const clinic = mapped.find(c => c.id === selectedClinicId);
+            if (clinic) {
+              setSelectedClinic(clinic);
+            }
+          }
+        }
+      } catch (err: any) {
+        console.error('Error fetching clinics:', err);
+        setUploadError('שגיאה בטעינת המרפאות');
+      }
+    };
+
+    fetchClinics();
+  }, [selectedClinicId]);
+
+  const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (file) {
+      // Validate file size (50MB limit)
+      const maxSize = 50 * 1024 * 1024; // 50MB
+      if (file.size > maxSize) {
+        setUploadError('הקובץ גדול מדי. גודל מקסימלי: 50MB');
+        return;
+      }
+      setSelectedFile(file);
+      setUploadError(null);
+    }
+  };
+
+  const handleDrop = (event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const file = event.dataTransfer.files?.[0];
+    if (file) {
+      const maxSize = 50 * 1024 * 1024;
+      if (file.size > maxSize) {
+        setUploadError('הקובץ גדול מדי. גודל מקסימלי: 50MB');
+        return;
+      }
+      setSelectedFile(file);
+      setUploadError(null);
+    }
+  };
+
+  const handleDragOver = (event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+  };
+
+  const handleUpload = async () => {
+    if (!selectedFile) {
+      setUploadError('אנא בחרו קובץ להעלאה');
+      return;
+    }
+
+    if (!selectedClinic) {
+      setUploadError('אנא בחרו מרפאה');
+      return;
+    }
+
+    setUploading(true);
+    setUploadError(null);
+
+    try {
+      // Generate unique file path
+      const fileExt = selectedFile.name.split('.').pop();
+      const fileName = `${user.id}_${Date.now()}.${fileExt}`;
+      const filePath = `${user.id}/${fileName}`;
+
+      // Upload file to Supabase Storage
+      const { data: uploadData, error: uploadError } = await supabase.storage
+        .from('documents')
+        .upload(filePath, selectedFile, {
+          cacheControl: '3600',
+          upsert: false
+        });
+
+      if (uploadError) {
+        // If bucket doesn't exist, create it
+        if (uploadError.message.includes('not found')) {
+          // Try to create the bucket (this might require admin privileges)
+          const { error: createError } = await supabase.storage.createBucket('documents', {
+            public: false,
+            fileSizeLimit: 52428800, // 50MB
+          });
+
+          if (createError) {
+            throw new Error('שגיאה ביצירת תיקיית המסמכים. אנא פנו למנהל המערכת.');
+          }
+
+          // Retry upload
+          const { data: retryData, error: retryError } = await supabase.storage
+            .from('documents')
+            .upload(filePath, selectedFile);
+
+          if (retryError) throw retryError;
+        } else {
+          throw uploadError;
+        }
+      }
+
+      // Get public URL (or signed URL for private buckets)
+      const { data: urlData } = supabase.storage
+        .from('documents')
+        .getPublicUrl(filePath);
+
+      // Save document metadata to database
+      const { error: dbError } = await supabase
+        .from('documents')
+        .insert({
+          user_id: user.id,
+          clinic_id: selectedClinic.id,
+          file_name: selectedFile.name,
+          file_path: filePath,
+          file_size: selectedFile.size,
+          file_type: selectedFile.type || selectedFile.name.split('.').pop(),
+        });
+
+      if (dbError) throw dbError;
+
+      setUploadSuccess(true);
+      setSelectedFile(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+
+      // Call success callback after a delay
+      setTimeout(() => {
+        if (onUploadSuccess) {
+          onUploadSuccess();
+        }
+        onBack();
+      }, 2000);
+    } catch (err: any) {
+      console.error('Upload error:', err);
+      setUploadError(err.message || 'שגיאה בהעלאת הקובץ. אנא נסו שוב.');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <div className="upload-page-container" dir="rtl">
+      {/* Header */}
+      <header className="upload-page-header">
+        <div className="header-logo-section">
+          <img src={logoImage} alt="DocuMed Logo" className="header-logo" />
+          <div className="header-branding">
+            <h1 className="header-title">DocuMed</h1>
+            <p className="header-tagline">ניהול מסמכים רפואיים</p>
+          </div>
+        </div>
+        <div className="header-user-section">
+          <div className="user-profile">
+            <span className="user-icon">👤</span>
+            <div className="user-info">
+              <div className="user-name">{user.name}</div>
+              <div className="user-type">מטופל</div>
+            </div>
+          </div>
+          <button className="nav-arrow" onClick={onBack}>←</button>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="upload-page-main">
+        <div className="upload-page-content">
+          <h2 className="upload-page-title">העלאת מסמך רפואי</h2>
+
+          {/* Clinic Selection */}
+          <div className="upload-form-section">
+            <label className="upload-label">בחרו מרפאה</label>
+            <select
+              className="upload-select"
+              value={selectedClinic?.id || ''}
+              onChange={(e) => {
+                const clinic = clinics.find(c => c.id === parseInt(e.target.value));
+                setSelectedClinic(clinic || null);
+              }}
+              disabled={!!selectedClinicId}
+            >
+              <option value="">-- בחרו מרפאה --</option>
+              {clinics.map((clinic) => (
+                <option key={clinic.id} value={clinic.id}>
+                  {clinic.name} {clinic.address ? `- ${clinic.address}` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* File Upload Zone */}
+          <div className="upload-form-section">
+            <label className="upload-label">בחרו קובץ להעלאה</label>
+            <div
+              className="upload-zone"
+              onDrop={handleDrop}
+              onDragOver={handleDragOver}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                onChange={handleFileSelect}
+                className="upload-input-hidden"
+                accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.txt"
+              />
+              {selectedFile ? (
+                <div className="upload-file-info">
+                  <span className="upload-file-icon">📄</span>
+                  <div className="upload-file-details">
+                    <div className="upload-file-name">{selectedFile.name}</div>
+                    <div className="upload-file-size">
+                      {(selectedFile.size / 1024 / 1024).toFixed(2)} MB
+                    </div>
+                  </div>
+                  <button
+                    className="upload-remove-btn"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedFile(null);
+                      if (fileInputRef.current) {
+                        fileInputRef.current.value = '';
+                      }
+                    }}
+                  >
+                    ✕
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="upload-icon-large">📤</div>
+                  <div className="upload-text">גררו קובץ לכאן או לחצו לבחירה</div>
+                  <div className="upload-formats">PDF, DOC, DOCX, JPG, PNG, TXT</div>
+                  <div className="upload-size">גודל מקסימלי: 50MB</div>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Error Message */}
+          {uploadError && (
+            <div className="upload-error-message">
+              {uploadError}
+            </div>
+          )}
+
+          {/* Success Message */}
+          {uploadSuccess && (
+            <div className="upload-success-message">
+              הקובץ הועלה בהצלחה! מחזירים לדף הבית...
+            </div>
+          )}
+
+          {/* Upload Button */}
+          <button
+            className="upload-submit-btn"
+            onClick={handleUpload}
+            disabled={!selectedFile || !selectedClinic || uploading || uploadSuccess}
+          >
+            {uploading ? 'מעלה...' : uploadSuccess ? 'הועלה בהצלחה!' : 'העלה מסמך'}
+          </button>
+        </div>
+      </main>
+    </div>
+  );
+}
