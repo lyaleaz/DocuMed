@@ -1,13 +1,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
-import AdminHomePage from '../AdminHomePage';
-import HomePage from '../HomePage';
-import { supabase } from '../../supabaseClient';
-import type { User } from '../../types/User';
 
-// Mock Supabase
+// Mock Supabase BEFORE importing modules that use it
 vi.mock('../../supabaseClient', () => ({
   supabase: {
     auth: {
@@ -23,6 +17,13 @@ vi.mock('../../supabaseClient', () => ({
     })),
   },
 }));
+
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import AdminHomePage from '../AdminHomePage';
+import HomePage from '../HomePage';
+import { supabase } from '../../supabaseClient';
+import type { User } from '../../types/User';
 
 describe('Logout Functionality', () => {
   const mockAdminUser: User = {
