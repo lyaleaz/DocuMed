@@ -4,6 +4,7 @@ import logoImage from '../assets/logo.jpeg';
 import type { User } from '../types/User';
 import type { DocumentWithClinic } from '../types/Document';
 import { supabase } from '../supabaseClient';
+import { processDocument, type DocumentAnalysis } from '../services/documentAnalysis';
 
 // Component for downloading documents with signed URLs
 function DocumentDownloadButton({ filePath }: { filePath: string }) {
@@ -80,6 +81,11 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadSuccess, setUploadSuccess] = useState(false);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [documentAnalysis, setDocumentAnalysis] = useState<DocumentAnalysis | null>(null);
+  const [documentDate, setDocumentDate] = useState<string>('');
+  const [documentCategory, setDocumentCategory] = useState<string>('');
+  const [notes, setNotes] = useState<string>('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -171,7 +177,7 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
     }
   };
 
-  const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (file) {
       const maxSize = 50 * 1024 * 1024; // 50MB
@@ -182,10 +188,41 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
       setSelectedFile(file);
       setUploadError(null);
       setUploadSuccess(false);
+      setDocumentAnalysis(null);
+      setDocumentDate('');
+      setDocumentCategory('');
+      setNotes('');
+
+      // Automatically analyze the document
+      try {
+        setAnalyzing(true);
+        const analysis = await processDocument(file);
+        setDocumentAnalysis(analysis);
+        // Set date if found, otherwise leave empty for user to fill
+        if (analysis.document_date && analysis.document_date !== 'Not found') {
+          setDocumentDate(analysis.document_date);
+        } else {
+          setDocumentDate(''); // Let user fill it manually
+        }
+        // Set category/type
+        if (analysis.document_type && analysis.document_type !== 'Unknown' && analysis.document_type !== 'Other / Unknown') {
+          setDocumentCategory(analysis.document_type);
+        } else {
+          setDocumentCategory(''); // Let user fill it manually
+        }
+      } catch (error: any) {
+        console.error('Error analyzing document:', error);
+        // Don't show error to user, just continue without analysis
+        // Set empty values so user can fill manually
+        setDocumentDate('');
+        setDocumentCategory('');
+      } finally {
+        setAnalyzing(false);
+      }
     }
   };
 
-  const handleDrop = (event: React.DragEvent<HTMLDivElement>) => {
+  const handleDrop = async (event: React.DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     const file = event.dataTransfer.files?.[0];
     if (file) {
@@ -197,6 +234,37 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
       setSelectedFile(file);
       setUploadError(null);
       setUploadSuccess(false);
+      setDocumentAnalysis(null);
+      setDocumentDate('');
+      setDocumentCategory('');
+      setNotes('');
+
+      // Automatically analyze the document
+      try {
+        setAnalyzing(true);
+        const analysis = await processDocument(file);
+        setDocumentAnalysis(analysis);
+        // Set date if found, otherwise leave empty for user to fill
+        if (analysis.document_date && analysis.document_date !== 'Not found') {
+          setDocumentDate(analysis.document_date);
+        } else {
+          setDocumentDate(''); // Let user fill it manually
+        }
+        // Set category/type
+        if (analysis.document_type && analysis.document_type !== 'Unknown' && analysis.document_type !== 'Other / Unknown') {
+          setDocumentCategory(analysis.document_type);
+        } else {
+          setDocumentCategory(''); // Let user fill it manually
+        }
+      } catch (error: any) {
+        console.error('Error analyzing document:', error);
+        // Don't show error to user, just continue without analysis
+        // Set empty values so user can fill manually
+        setDocumentDate('');
+        setDocumentCategory('');
+      } finally {
+        setAnalyzing(false);
+      }
     }
   };
 
@@ -283,12 +351,27 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
       // Using the existing table schema: id, name, date-upload, type
       // Store the storage path in the name field: "original_filename|storage_path"
       const nameWithPath = `${selectedFile.name}|${filePath}`;
+      
+      // Use analyzed date if available, otherwise use today's date
+      const documentDateToSave = documentDate || new Date().toISOString().split('T')[0];
+      
+      // Use analyzed category/type if available
+      const documentTypeToSave = documentCategory || selectedFile.type || selectedFile.name.split('.').pop() || 'unknown';
+      
+      // Store analysis summary and notes in the name field if needed
+      // Format: "filename|path|summary|notes" (we'll parse this later)
+      const nameWithMetadata = notes 
+        ? `${nameWithPath}|${documentAnalysis?.summary || ''}|${notes}`
+        : documentAnalysis?.summary 
+          ? `${nameWithPath}|${documentAnalysis.summary}`
+          : nameWithPath;
+      
       const { error: dbError } = await supabase
         .from('documents')
         .insert({
-          name: nameWithPath, // Store filename and path together
-          type: selectedFile.type || selectedFile.name.split('.').pop() || 'unknown',
-          'date-upload': new Date().toISOString().split('T')[0], // Format as YYYY-MM-DD
+          name: nameWithMetadata, // Store filename, path, summary, and notes together
+          type: documentTypeToSave,
+          'date-upload': documentDateToSave, // Use analyzed date or today
         });
 
       if (dbError) {
@@ -479,6 +562,79 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
                   </>
                 )}
               </div>
+
+              {/* Document Analysis Section */}
+              {(analyzing || documentAnalysis) && (
+                <div className="document-analysis-section">
+                  <div className="analysis-header">
+                    <span className="analysis-icon">✨</span>
+                    <span className="analysis-title">
+                      {analyzing ? 'זיהוי אוטומטי מנתח...' : 'זיהוי אוטומטי'}
+                    </span>
+                  </div>
+                  
+                  {analyzing && (
+                    <div className="analysis-loading">
+                      <div className="loading-spinner"></div>
+                      <span>מנתח מסמך...</span>
+                    </div>
+                  )}
+
+                  {documentAnalysis && !analyzing && (
+                    <>
+                      <div className="analysis-fields">
+                        <div className="analysis-field">
+                          <label className="analysis-label">
+                            <span className="field-icon">📅</span>
+                            תאריך המסמך
+                          </label>
+                          <input
+                            type="date"
+                            className="analysis-input"
+                            value={documentDate}
+                            onChange={(e) => setDocumentDate(e.target.value)}
+                            placeholder="תאריך המסמך"
+                          />
+                        </div>
+                        <div className="analysis-field">
+                          <label className="analysis-label">
+                            <span className="field-icon">🏷️</span>
+                            קטגוריה
+                          </label>
+                          <input
+                            type="text"
+                            className="analysis-input"
+                            value={documentCategory}
+                            onChange={(e) => setDocumentCategory(e.target.value)}
+                            placeholder="קטגוריה"
+                          />
+                        </div>
+                      </div>
+                      
+                      {documentAnalysis.summary && (
+                        <div className="analysis-summary">
+                          <p>{documentAnalysis.summary}</p>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* Notes Section */}
+              {selectedFile && (
+                <div className="notes-section">
+                  <label className="notes-label">הערות (אופציונלי)</label>
+                  <textarea
+                    className="notes-input"
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="הוסיפו הערות או תיאור..."
+                    rows={3}
+                  />
+                </div>
+              )}
+
               {uploadError && (
                 <div className="upload-error-message">
                   {uploadError}
@@ -494,7 +650,7 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
                 onClick={handleUpload}
                 disabled={!selectedFile || uploading || uploadSuccess}
               >
-                {uploading ? 'מעלה...' : uploadSuccess ? 'הועלה בהצלחה!' : 'העלה מסמך'}
+                {uploading ? 'מעלה...' : uploadSuccess ? 'הועלה בהצלחה!' : 'העלאה'}
               </button>
             </div>
           </div>
