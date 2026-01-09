@@ -168,10 +168,11 @@ export default function UploadPage({ user, selectedClinicId, onBack, onUploadSuc
         .getPublicUrl(filePath);
 
       // Step 4: Prepare data for database insertion
-      // Use analyzed date if available, otherwise use today's date
+      // Use the date extracted from the document scan (OCR/NLP), not the upload date
+      // This is the date that appears in the document content itself
       const documentDateToSave = documentAnalysis?.document_date && documentAnalysis.document_date !== 'Not found'
-        ? documentAnalysis.document_date
-        : new Date().toISOString().split('T')[0];
+        ? documentAnalysis.document_date  // Date found in document content
+        : null; // No date found in document - save as null instead of upload date
 
       // Prepare file type and document category
       // type = the file type (e.g., "pdf", "png", "application/pdf", "image/png")
@@ -204,6 +205,7 @@ export default function UploadPage({ user, selectedClinicId, onBack, onUploadSuc
       // Add analysis results (try both old and new column names)
       // Old schema: name, date-upload, type, summary, category
       // New schema: file_name, uploaded_at, file_type, summary (if exists)
+      // date-upload = date extracted from document content (not upload date)
       insertData['date-upload'] = documentDateToSave;
       insertData.type = fileTypeToSave; // File type (e.g., "pdf", "png", "application/pdf")
       insertData.category = documentCategoryToSave; // Document category from analysis (e.g., "Lab test / Blood test")

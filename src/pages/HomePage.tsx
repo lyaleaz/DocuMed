@@ -385,8 +385,12 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
       // Store the storage path in the name field: "original_filename|storage_path"
       const nameWithPath = `${selectedFile.name}|${filePath}`;
       
-      // Use analyzed date if available, otherwise use today's date
-      const documentDateToSave = documentDate || new Date().toISOString().split('T')[0];
+      // Use the date extracted from the document scan (OCR/NLP), not the upload date
+      // This is the date that appears in the document content itself
+      // If no date was found in the document, save as null (not today's date)
+      const documentDateToSave = documentDate && documentDate.trim() !== '' 
+        ? documentDate  // Date found in document content
+        : null; // No date found in document - save as null instead of upload date
       
       // Prepare file type and document category
       // type = the file type (e.g., "pdf", "png", "application/pdf", "image/png")
@@ -406,7 +410,7 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
           name: nameWithPath, // Store filename and path
           type: fileTypeToSave, // File type (e.g., "pdf", "png", "application/pdf")
           category: documentCategoryToSave, // Document category from NLP analysis (e.g., "Lab test / Blood test")
-          'date-upload': documentDateToSave, // Document date from NLP analysis
+          'date-upload': documentDateToSave, // Date extracted from document content (not upload date)
           summary: fullSummary || null, // Summary from NLP analysis + user notes
         });
 
@@ -519,28 +523,79 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
                 ) : documents.length === 0 ? (
                   <p className="empty-state">אין מסמכים להצגה</p>
                 ) : (
-                  <div className="documents-items">
-                    {documents.map((doc) => (
-                      <div key={doc.id} className="document-item">
-                        <span className="document-icon">📄</span>
-                        <div className="document-info">
-                          <div className="document-name">{doc.file_name}</div>
-                          <div className="document-meta">
-                            {doc.clinic_name ? `${doc.clinic_name} • ` : ''}
-                            {doc.uploaded_at && (
-                              <>{new Date(doc.uploaded_at).toLocaleDateString('he-IL')}</>
-                            )}
-                          </div>
-                        </div>
-                        {doc.file_path && (doc.file_path.startsWith(`${user.id}/`) || doc.file_path.includes('/')) ? (
-                          <DocumentDownloadButton filePath={doc.file_path} />
-                        ) : (
-                          <span className="document-download-btn" style={{ opacity: 0.5, cursor: 'not-allowed' }} title="קובץ ישן - אין קישור להורדה">
-                            ⬇️
-                          </span>
-                        )}
-                      </div>
-                    ))}
+                  <div className="documents-table-container">
+                    <table className="documents-table">
+                      <thead>
+                        <tr>
+                          <th className="table-header-name">שם המסמך</th>
+                          <th className="table-header-type">סוג</th>
+                          <th className="table-header-date">תאריך</th>
+                          <th className="table-header-download">הורדה</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {documents.map((doc) => {
+                          // Extract file extension and format it
+                          let fileExtension = 'FILE';
+                          if (doc.file_type) {
+                            // Handle MIME types like "application/pdf" or "image/png"
+                            if (doc.file_type.includes('/')) {
+                              const mimePart = doc.file_type.split('/')[1];
+                              // Handle cases like "vnd.openxmlformats-officedocument.wordprocessingml.document"
+                              if (mimePart.includes('.')) {
+                                fileExtension = mimePart.split('.')[0].toUpperCase();
+                              } else {
+                                fileExtension = mimePart.toUpperCase();
+                              }
+                            } else {
+                              // Already an extension like "pdf" or "png"
+                              fileExtension = doc.file_type.toUpperCase();
+                            }
+                          } else if (doc.file_name) {
+                            // Fallback to filename extension
+                            const ext = doc.file_name.split('.').pop();
+                            fileExtension = ext ? ext.toUpperCase() : 'FILE';
+                          }
+                          
+                          // Format date
+                          const formattedDate = doc.uploaded_at 
+                            ? new Date(doc.uploaded_at).toLocaleDateString('he-IL', {
+                                day: '2-digit',
+                                month: '2-digit',
+                                year: 'numeric'
+                              })
+                            : 'לא זמין';
+                          
+                          // Check if file path is valid for download
+                          const canDownload = doc.file_path && 
+                            (doc.file_path.startsWith(`${user.id}/`) || doc.file_path.includes('/'));
+                          
+                          return (
+                            <tr key={doc.id} className="document-table-row">
+                              <td className="table-cell-name">
+                                <div className="document-name-cell">
+                                  <span className="document-icon-small">📄</span>
+                                  <span className="document-name-text">{doc.file_name}</span>
+                                </div>
+                              </td>
+                              <td className="table-cell-type">
+                                <span className="file-type-badge">{fileExtension}</span>
+                              </td>
+                              <td className="table-cell-date">{formattedDate}</td>
+                              <td className="table-cell-download">
+                                {canDownload ? (
+                                  <DocumentDownloadButton filePath={doc.file_path} />
+                                ) : (
+                                  <span className="document-download-btn-disabled" title="קובץ ישן - אין קישור להורדה">
+                                    ⬇️
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
                   </div>
                 )}
               </div>
