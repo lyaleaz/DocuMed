@@ -107,35 +107,50 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
       if (data) {
         // Map to the expected format using existing columns
         // Parse name field: "filename|storage_path" or just "filename" for old records
-        const mapped: DocumentWithClinic[] = data.map((doc: any) => {
-          const nameParts = (doc.name || 'Unknown').split('|');
-          const fileName = nameParts[0];
-          const storagePath = nameParts[1] || null; // New format has path, old doesn't
-          
-          return {
-            id: doc.id,
-            user_id: user.id, // Use current user ID since there's no user_id column
-            clinic_id: null, // No clinic_id column
-            file_name: fileName,
-            file_path: storagePath || `documents/${doc.id}`, // Use stored path or generate one
-            file_size: null, // No file_size column
-            file_type: doc.type || 'unknown',
-            uploaded_at: doc['date-upload'] ? new Date(doc['date-upload']).toISOString() : new Date().toISOString(),
-            created_at: doc['date-upload'] ? new Date(doc['date-upload']).toISOString() : new Date().toISOString(),
-            clinic_name: undefined,
-            clinic_address: undefined,
-          };
-        });
+        // Filter by user ID: check if storage path starts with user.id
+        const mapped: DocumentWithClinic[] = data
+          .map((doc: any) => {
+            const nameParts = (doc.name || 'Unknown').split('|');
+            const fileName = nameParts[0];
+            const storagePath = nameParts[1] || null; // New format has path, old doesn't
+            
+            return {
+              id: doc.id,
+              user_id: user.id, // Use current user ID since there's no user_id column
+              clinic_id: null, // No clinic_id column
+              file_name: fileName,
+              file_path: storagePath || `documents/${doc.id}`, // Use stored path or generate one
+              file_size: null, // No file_size column
+              file_type: doc.type || 'unknown',
+              uploaded_at: doc['date-upload'] ? new Date(doc['date-upload']).toISOString() : new Date().toISOString(),
+              created_at: doc['date-upload'] ? new Date(doc['date-upload']).toISOString() : new Date().toISOString(),
+              clinic_name: undefined,
+              clinic_address: undefined,
+            };
+          })
+          // Filter by user ID: check if storage path starts with user.id
+          .filter((doc) => {
+            if (!doc.file_path) return false;
+            // Check if path starts with user.id (format: "{user.id}/..." or "{user.id}_...")
+            return doc.file_path.startsWith(`${user.id}/`) || doc.file_path.startsWith(`${user.id}_`);
+          });
+        
         setDocuments(mapped);
+        
+        // Count total documents for this user
         setTotalDocuments(mapped.length);
 
-        // Count documents from current month
+        // Count documents from current month for this user
         const now = new Date();
         const currentMonth = now.getMonth();
         const currentYear = now.getFullYear();
         const monthDocs = mapped.filter((doc) => {
+          if (!doc.uploaded_at) return false;
           const docDate = new Date(doc.uploaded_at);
-          return docDate.getMonth() === currentMonth && docDate.getFullYear() === currentYear;
+          // Ensure we're comparing dates correctly (handle timezone issues)
+          const docMonth = docDate.getMonth();
+          const docYear = docDate.getFullYear();
+          return docMonth === currentMonth && docYear === currentYear;
         });
         setMonthDocuments(monthDocs.length);
       }
@@ -296,7 +311,7 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
         fileInputRef.current.value = '';
       }
 
-      // Refresh documents list
+      // Refresh documents list to update counts
       await fetchDocuments();
 
       // Clear success message after 3 seconds
@@ -348,13 +363,6 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
 
         {/* Summary Cards */}
         <div className="summary-cards">
-          <div className="summary-card">
-            <div className="card-icon">📄</div>
-            <div className="card-content">
-              <div className="card-label">החודש</div>
-              <div className="card-value">{monthDocuments}</div>
-            </div>
-          </div>
           <div className="summary-card">
             <div className="card-icon">📄</div>
             <div className="card-content">
