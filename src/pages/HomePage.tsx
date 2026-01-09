@@ -76,7 +76,6 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
   const [documents, setDocuments] = useState<DocumentWithClinic[]>([]);
   const [documentsLoading, setDocumentsLoading] = useState(true);
   const [totalDocuments, setTotalDocuments] = useState(0);
-  const [monthDocuments, setMonthDocuments] = useState(0);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -145,20 +144,6 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
         
         // Count total documents for this user
         setTotalDocuments(mapped.length);
-
-        // Count documents from current month for this user
-        const now = new Date();
-        const currentMonth = now.getMonth();
-        const currentYear = now.getFullYear();
-        const monthDocs = mapped.filter((doc) => {
-          if (!doc.uploaded_at) return false;
-          const docDate = new Date(doc.uploaded_at);
-          // Ensure we're comparing dates correctly (handle timezone issues)
-          const docMonth = docDate.getMonth();
-          const docYear = docDate.getFullYear();
-          return docMonth === currentMonth && docYear === currentYear;
-        });
-        setMonthDocuments(monthDocs.length);
       }
     } catch (err: any) {
       console.error('Error fetching documents:', err);
@@ -196,26 +181,50 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
       // Automatically analyze the document
       try {
         setAnalyzing(true);
+        setUploadError(null); // Clear any previous errors
+        console.log('Starting document analysis for:', file.name);
         const analysis = await processDocument(file);
+        console.log('Document analysis completed:', analysis);
         setDocumentAnalysis(analysis);
         // Set date if found, otherwise leave empty for user to fill
         if (analysis.document_date && analysis.document_date !== 'Not found') {
-          setDocumentDate(analysis.document_date);
+          // Ensure date is in YYYY-MM-DD format for the date input
+          let formattedDate = analysis.document_date;
+          // If date is already in YYYY-MM-DD format, use it directly
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(formattedDate)) {
+            // Try to parse and reformat
+            try {
+              const dateObj = new Date(formattedDate);
+              if (!isNaN(dateObj.getTime())) {
+                formattedDate = dateObj.toISOString().split('T')[0];
+              }
+            } catch (e) {
+              console.warn('Could not parse date:', formattedDate);
+            }
+          }
+          setDocumentDate(formattedDate);
+          console.log('Document date extracted:', formattedDate);
         } else {
           setDocumentDate(''); // Let user fill it manually
         }
-        // Set category/type
-        if (analysis.document_type && analysis.document_type !== 'Unknown' && analysis.document_type !== 'Other / Unknown') {
+        // Set category/type - be more lenient to show any detected category
+        if (analysis.document_type && 
+            analysis.document_type !== 'Unknown' && 
+            analysis.document_type !== 'Other / Unknown' &&
+            analysis.document_type.trim().length > 0) {
           setDocumentCategory(analysis.document_type);
+          console.log('Document category extracted:', analysis.document_type);
         } else {
           setDocumentCategory(''); // Let user fill it manually
         }
       } catch (error: any) {
         console.error('Error analyzing document:', error);
-        // Don't show error to user, just continue without analysis
+        // Show error to user for debugging
+        setUploadError(`שגיאה בניתוח המסמך: ${error?.message || 'שגיאה לא ידועה'}. אנא נסו שוב או מלאו את הפרטים ידנית.`);
         // Set empty values so user can fill manually
         setDocumentDate('');
         setDocumentCategory('');
+        setDocumentAnalysis(null);
       } finally {
         setAnalyzing(false);
       }
@@ -242,26 +251,50 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
       // Automatically analyze the document
       try {
         setAnalyzing(true);
+        setUploadError(null); // Clear any previous errors
+        console.log('Starting document analysis for:', file.name);
         const analysis = await processDocument(file);
+        console.log('Document analysis completed:', analysis);
         setDocumentAnalysis(analysis);
         // Set date if found, otherwise leave empty for user to fill
         if (analysis.document_date && analysis.document_date !== 'Not found') {
-          setDocumentDate(analysis.document_date);
+          // Ensure date is in YYYY-MM-DD format for the date input
+          let formattedDate = analysis.document_date;
+          // If date is already in YYYY-MM-DD format, use it directly
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(formattedDate)) {
+            // Try to parse and reformat
+            try {
+              const dateObj = new Date(formattedDate);
+              if (!isNaN(dateObj.getTime())) {
+                formattedDate = dateObj.toISOString().split('T')[0];
+              }
+            } catch (e) {
+              console.warn('Could not parse date:', formattedDate);
+            }
+          }
+          setDocumentDate(formattedDate);
+          console.log('Document date extracted:', formattedDate);
         } else {
           setDocumentDate(''); // Let user fill it manually
         }
-        // Set category/type
-        if (analysis.document_type && analysis.document_type !== 'Unknown' && analysis.document_type !== 'Other / Unknown') {
+        // Set category/type - be more lenient to show any detected category
+        if (analysis.document_type && 
+            analysis.document_type !== 'Unknown' && 
+            analysis.document_type !== 'Other / Unknown' &&
+            analysis.document_type.trim().length > 0) {
           setDocumentCategory(analysis.document_type);
+          console.log('Document category extracted:', analysis.document_type);
         } else {
           setDocumentCategory(''); // Let user fill it manually
         }
       } catch (error: any) {
         console.error('Error analyzing document:', error);
-        // Don't show error to user, just continue without analysis
+        // Show error to user for debugging
+        setUploadError(`שגיאה בניתוח המסמך: ${error?.message || 'שגיאה לא ידועה'}. אנא נסו שוב או מלאו את הפרטים ידנית.`);
         // Set empty values so user can fill manually
         setDocumentDate('');
         setDocumentCategory('');
+        setDocumentAnalysis(null);
       } finally {
         setAnalyzing(false);
       }
@@ -348,30 +381,33 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
       console.log('File uploaded successfully:', uploadData);
 
       // Save document metadata to database
-      // Using the existing table schema: id, name, date-upload, type
+      // Using the existing table schema: id, name, date-upload, type, summary
       // Store the storage path in the name field: "original_filename|storage_path"
       const nameWithPath = `${selectedFile.name}|${filePath}`;
       
       // Use analyzed date if available, otherwise use today's date
       const documentDateToSave = documentDate || new Date().toISOString().split('T')[0];
       
-      // Use analyzed category/type if available
-      const documentTypeToSave = documentCategory || selectedFile.type || selectedFile.name.split('.').pop() || 'unknown';
+      // Prepare file type and document category
+      // type = the file type (e.g., "pdf", "png", "application/pdf", "image/png")
+      // category = the document category from analysis (e.g., "Lab test / Blood test", "Medical referral")
+      const fileTypeToSave = selectedFile.type || selectedFile.name.split('.').pop() || 'unknown';
+      const documentCategoryToSave = documentCategory || null;
       
-      // Store analysis summary and notes in the name field if needed
-      // Format: "filename|path|summary|notes" (we'll parse this later)
-      const nameWithMetadata = notes 
-        ? `${nameWithPath}|${documentAnalysis?.summary || ''}|${notes}`
-        : documentAnalysis?.summary 
-          ? `${nameWithPath}|${documentAnalysis.summary}`
-          : nameWithPath;
+      // Get the summary from analysis, combine with notes if provided
+      const summaryText = documentAnalysis?.summary || '';
+      const fullSummary = notes 
+        ? `${summaryText}${summaryText ? '\n\n' : ''}הערות: ${notes}`
+        : summaryText;
       
       const { error: dbError } = await supabase
         .from('documents')
         .insert({
-          name: nameWithMetadata, // Store filename, path, summary, and notes together
-          type: documentTypeToSave,
-          'date-upload': documentDateToSave, // Use analyzed date or today
+          name: nameWithPath, // Store filename and path
+          type: fileTypeToSave, // File type (e.g., "pdf", "png", "application/pdf")
+          category: documentCategoryToSave, // Document category from NLP analysis (e.g., "Lab test / Blood test")
+          'date-upload': documentDateToSave, // Document date from NLP analysis
+          summary: fullSummary || null, // Summary from NLP analysis + user notes
         });
 
       if (dbError) {

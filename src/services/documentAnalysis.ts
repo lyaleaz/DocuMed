@@ -72,61 +72,420 @@ export async function extractTextFromFile(file: File): Promise<string> {
     }
   }
 
-  // PDF files - extract text using pdf.js
+  // PDF files - extract text using pdf.js, then OCR if needed
   if (fileType === 'application/pdf' || fileName.endsWith('.pdf')) {
     try {
+      console.log('=== PDF FILE DETECTED ===');
+      console.log(`File: ${file.name}, Type: ${fileType}, Size: ${file.size} bytes`);
+      console.log('Starting PDF processing (text extraction + OCR)...');
+      
       // Dynamically import pdf.js
       const pdfjsLib = await import('pdfjs-dist');
       
-      // Set worker source - use a CDN that works
+      // Set worker source - use CDN for better compatibility with Vite
       if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
-        pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version}/pdf.worker.min.js`;
+        const version = pdfjsLib.version || '4.0.379';
+        // Use CDN worker - more reliable than trying to bundle it
+        pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${version}/pdf.worker.min.js`;
+        console.log(`Using PDF.js worker from CDN: version ${version}`);
+      }
+      
+      console.log('PDF.js worker configured:', pdfjsLib.GlobalWorkerOptions.workerSrc);
+      
+      // Verify worker is accessible (optional check)
+      try {
+        const workerResponse = await fetch(pdfjsLib.GlobalWorkerOptions.workerSrc, { method: 'HEAD' });
+        if (!workerResponse.ok) {
+          console.warn('PDF.js worker may not be accessible, but continuing anyway');
+        }
+      } catch (workerError) {
+        console.warn('Could not verify PDF.js worker accessibility:', workerError);
+        // Continue anyway - the worker might still work
       }
       
       // Read file as array buffer
       const arrayBuffer = await file.arrayBuffer();
+      console.log(`PDF file size: ${arrayBuffer.byteLength} bytes`);
       
-      // Load PDF document
+      // Load PDF document with better options for text extraction
       const loadingTask = pdfjsLib.getDocument({ 
         data: arrayBuffer,
-        verbosity: 0 // Reduce console output
+        verbosity: 0, // Reduce console output
+        useSystemFonts: true, // Better font handling
+        standardFontDataUrl: undefined, // Disable standard font data for faster loading
+        disableFontFace: false, // Allow font loading for better text extraction
+        disableAutoFetch: false, // Allow auto-fetching resources
+        disableStream: false // Allow streaming
       });
-      const pdf = await loadingTask.promise;
       
-      console.log(`PDF loaded: ${pdf.numPages} pages`);
+      // Add timeout for PDF loading (30 seconds)
+      const loadingPromise = loadingTask.promise;
+      const timeoutPromise = new Promise((_, reject) => 
+        setTimeout(() => reject(new Error('PDF loading timeout after 30 seconds')), 30000)
+      );
       
-      // Extract text from all pages (limit to first 10 pages for performance)
+      const pdf = await Promise.race([loadingPromise, timeoutPromise]) as any;
+      console.log(`PDF loaded successfully: ${pdf.numPages} pages`);
+      
+      if (pdf.numPages === 0) {
+        console.warn('PDF has no pages');
+        return `Document: ${file.name} (empty PDF)`;
+      }
+      
+      // Helper function to check if text is meaningful (not just metadata)
+      const isMeaningfulText = (text: string): boolean => {
+        if (!text || text.trim().length < 50) return false;
+        // Check if text contains actual words (not just numbers/symbols)
+        const wordCount = text.split(/\s+/).filter(word => word.length > 2).length;
+        return wordCount >= 10; // At least 10 meaningful words
+      };
+      
+      // Step 1: Try text extraction first (for text-based PDFs)
       let fullText = '';
       const maxPages = Math.min(pdf.numPages, 10);
+      console.log(`Extracting text from ${maxPages} pages...`);
       
       for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
         try {
+          console.log(`Processing page ${pageNum}/${maxPages}...`);
           const page = await pdf.getPage(pageNum);
+          
+          // Try getTextContent first (for text-based PDFs)
           const textContent = await page.getTextContent();
-          const pageText = textContent.items
-            .map((item: any) => item.str)
-            .join(' ');
-          fullText += pageText + '\n';
-        } catch (pageError) {
+          
+          // Extract text items and join them with proper spacing
+          let pageText = '';
+          
+          if (textContent.items && textContent.items.length > 0) {
+            // Build text with proper spacing based on item positions
+            let lastY = -1;
+            let lineText = '';
+            
+            for (const item of textContent.items) {
+              const str = typeof item === 'string' ? item : (item.str || '');
+              const transform = typeof item === 'object' && item.transform ? item.transform : null;
+              
+              if (str && str.trim().length > 0) {
+                // Check if this item is on a new line (different Y position)
+                const currentY = transform && transform.length >= 5 ? transform[5] : 0;
+                
+                if (lastY !== -1 && Math.abs(currentY - lastY) > 5) {
+                  // New line detected
+                  if (lineText.trim().length > 0) {
+                    pageText += lineText.trim() + ' ';
+                    lineText = '';
+                  }
+                }
+                
+                lineText += str + ' ';
+                lastY = currentY;
+              }
+            }
+            
+            // Add remaining line text
+            if (lineText.trim().length > 0) {
+              pageText += lineText.trim();
+            }
+            
+            // Fallback: if position-based extraction didn't work, use simple join
+            if (pageText.trim().length === 0) {
+              pageText = textContent.items
+                .map((item: any) => {
+                  if (typeof item === 'string') {
+                    return item;
+                  }
+                  return item.str || '';
+                })
+                .filter((text: string) => text.trim().length > 0)
+                .join(' ');
+            }
+          }
+          
+          if (pageText.trim().length > 0) {
+            fullText += pageText.trim() + '\n';
+            console.log(`Page ${pageNum}: extracted ${pageText.length} characters`);
+            console.log(`Page ${pageNum} text preview:`, pageText.substring(0, 100));
+          } else {
+            console.warn(`Page ${pageNum}: no text found - may be image-based`);
+          }
+        } catch (pageError: any) {
           console.error(`Error extracting text from page ${pageNum}:`, pageError);
+          // Continue with next page
         }
       }
       
       const extractedText = fullText.trim();
-      console.log(`Extracted ${extractedText.length} characters from PDF`);
+      console.log(`PDF text extraction complete: ${extractedText.length} total characters extracted`);
+      console.log('Extracted text preview (first 200 chars):', extractedText.substring(0, 200));
       
-      return extractedText || `Document: ${file.name}`;
-    } catch (error) {
-      console.error('Error extracting PDF text:', error);
-      // Fallback to filename
-      return `Document: ${file.name}`;
+      // Step 2: Run OCR if text extraction is empty or not meaningful
+      // Tesseract.js cannot process PDFs directly - we must convert pages to images first
+      const shouldRunOCR = extractedText.length === 0 || !isMeaningfulText(extractedText);
+      
+      if (shouldRunOCR) {
+        console.log('Text extraction is empty or not meaningful (< 50 chars or < 10 words)');
+        console.log('Running OCR on all PDF pages...');
+        
+        try {
+          // Import Tesseract for OCR
+          console.log('Importing Tesseract.js...');
+          const Tesseract = await import('tesseract.js');
+          console.log('Tesseract.js imported successfully');
+          
+          // Process ALL pages when text extraction failed
+          const ocrMaxPages = pdf.numPages;
+          console.log(`Processing ${ocrMaxPages} pages with OCR`);
+          
+          let ocrText = '';
+          
+          for (let pageNum = 1; pageNum <= ocrMaxPages; pageNum++) {
+            try {
+              console.log(`[Page ${pageNum}/${ocrMaxPages}] Starting OCR processing...`);
+              
+              // Get PDF page
+              console.log(`[Page ${pageNum}] Getting PDF page...`);
+              const page = await pdf.getPage(pageNum);
+              console.log(`[Page ${pageNum}] PDF page loaded`);
+              
+              // Get viewport with scale 2.0 for better OCR quality
+              const scale = 2.0;
+              console.log(`[Page ${pageNum}] Creating viewport with scale ${scale}...`);
+              const viewport = page.getViewport({ scale });
+              console.log(`[Page ${pageNum}] Viewport created: ${viewport.width}x${viewport.height}`);
+              
+              // Create canvas element
+              console.log(`[Page ${pageNum}] Creating canvas element...`);
+              const canvas = document.createElement('canvas');
+              canvas.height = viewport.height;
+              canvas.width = viewport.width;
+              console.log(`[Page ${pageNum}] Canvas created: ${canvas.width}x${canvas.height}`);
+              
+              // Get canvas context
+              const context = canvas.getContext('2d');
+              if (!context) {
+                console.error(`[Page ${pageNum}] Could not get canvas context`);
+                continue;
+              }
+              console.log(`[Page ${pageNum}] Canvas context obtained`);
+              
+              // Render PDF page to canvas
+              console.log(`[Page ${pageNum}] Rendering PDF page to canvas...`);
+              const renderContext = {
+                canvasContext: context,
+                viewport: viewport
+              };
+              
+              await page.render(renderContext).promise;
+              console.log(`[Page ${pageNum}] Page rendered to canvas successfully`);
+              
+              // Convert canvas to PNG data URL
+              console.log(`[Page ${pageNum}] Converting canvas to PNG data URL...`);
+              const imageDataUrl = canvas.toDataURL('image/png');
+              console.log(`[Page ${pageNum}] Data URL created (length: ${imageDataUrl.length} chars)`);
+              console.log(`[Page ${pageNum}] Data URL preview: ${imageDataUrl.substring(0, 50)}...`);
+              
+              // Perform OCR on the data URL string
+              console.log(`[Page ${pageNum}] Starting Tesseract OCR recognition...`);
+              console.log(`[Page ${pageNum}] Passing data URL string to Tesseract.recognize()`);
+              const { data: { text } } = await Tesseract.recognize(imageDataUrl, 'eng+heb', {
+                logger: (m: any) => {
+                  if (m.status === 'recognizing text') {
+                    console.log(`[Page ${pageNum}] OCR Progress: ${Math.round(m.progress * 100)}%`);
+                  }
+                }
+              });
+              console.log(`[Page ${pageNum}] Tesseract OCR executed successfully`);
+              
+              if (text && text.trim().length > 0) {
+                ocrText += text.trim() + '\n';
+                console.log(`[Page ${pageNum}] OCR extracted ${text.length} characters`);
+                console.log(`[Page ${pageNum}] OCR text preview:`, text.substring(0, 100));
+              } else {
+                console.warn(`[Page ${pageNum}] OCR returned no text`);
+              }
+            } catch (pageError: any) {
+              console.error(`[Page ${pageNum}] Error processing page for OCR:`, pageError);
+              console.error(`[Page ${pageNum}] Error details:`, {
+                message: pageError?.message,
+                stack: pageError?.stack
+              });
+              // Continue with next page
+            }
+          }
+          
+          // Concatenate OCR results from all pages
+          const ocrTextTrimmed = ocrText.trim();
+          console.log(`OCR extraction complete: ${ocrTextTrimmed.length} total characters from all ${ocrMaxPages} pages`);
+          console.log('OCR text preview (first 200 chars):', ocrTextTrimmed.substring(0, 200));
+          
+          if (ocrTextTrimmed.length > 0) {
+            console.log('Using OCR result (text extraction was empty or not meaningful)');
+            return ocrTextTrimmed;
+          } else {
+            console.warn('OCR found no text from any page');
+            return '';
+          }
+        } catch (ocrError: any) {
+          console.error('Error performing OCR on PDF:', ocrError);
+          console.error('OCR error details:', {
+            message: ocrError?.message,
+            stack: ocrError?.stack
+          });
+          // Return extracted text if available, otherwise empty
+          if (extractedText.length > 0) {
+            console.log('Falling back to text extraction result due to OCR error');
+            return extractedText;
+          }
+          return '';
+        }
+      } else {
+        // Text extraction was successful and meaningful, no need for OCR
+        console.log('Text extraction was successful and meaningful, skipping OCR');
+        return extractedText;
+      }
+    } catch (error: any) {
+      console.error('Error extracting PDF text with PDF.js:', error);
+      console.error('Error details:', {
+        message: error?.message,
+        stack: error?.stack,
+        name: error?.name
+      });
+      
+      // Try OCR as fallback if PDF.js fails
+      // Convert PDF pages to images first, then run OCR
+      console.log('PDF.js failed, attempting OCR fallback (converting pages to images)...');
+      try {
+        console.log('Importing pdf.js for fallback...');
+        const pdfjsLib = await import('pdfjs-dist');
+        console.log('Reading file as array buffer...');
+        const arrayBuffer = await file.arrayBuffer();
+        
+        // Set worker source if not already set
+        if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
+          const version = pdfjsLib.version || '4.0.379';
+          pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${version}/pdf.worker.min.js`;
+          console.log(`PDF.js worker configured for fallback: version ${version}`);
+        }
+        
+        // Try to load PDF again for OCR
+        console.log('Loading PDF document for OCR fallback...');
+        const loadingTask = pdfjsLib.getDocument({ 
+          data: arrayBuffer,
+          verbosity: 0
+        });
+        const pdf = await loadingTask.promise;
+        console.log(`PDF loaded for fallback: ${pdf.numPages} pages`);
+        
+        if (pdf.numPages > 0) {
+          console.log('Importing Tesseract.js for fallback OCR...');
+          const Tesseract = await import('tesseract.js');
+          console.log('Tesseract.js imported for fallback');
+          
+          // Process ALL pages in fallback
+          const ocrMaxPages = pdf.numPages;
+          console.log(`Processing all ${ocrMaxPages} pages with OCR fallback`);
+          let ocrText = '';
+          
+          for (let pageNum = 1; pageNum <= ocrMaxPages; pageNum++) {
+            try {
+              console.log(`[Fallback Page ${pageNum}/${ocrMaxPages}] Starting OCR processing...`);
+              
+              console.log(`[Fallback Page ${pageNum}] Getting PDF page...`);
+              const page = await pdf.getPage(pageNum);
+              console.log(`[Fallback Page ${pageNum}] PDF page loaded`);
+              
+              // Get viewport with scale 2.0
+              const scale = 2.0;
+              console.log(`[Fallback Page ${pageNum}] Creating viewport with scale ${scale}...`);
+              const viewport = page.getViewport({ scale });
+              console.log(`[Fallback Page ${pageNum}] Viewport created: ${viewport.width}x${viewport.height}`);
+              
+              // Create canvas element
+              console.log(`[Fallback Page ${pageNum}] Creating canvas element...`);
+              const canvas = document.createElement('canvas');
+              canvas.height = viewport.height;
+              canvas.width = viewport.width;
+              console.log(`[Fallback Page ${pageNum}] Canvas created: ${canvas.width}x${canvas.height}`);
+              
+              const context = canvas.getContext('2d');
+              if (!context) {
+                console.error(`[Fallback Page ${pageNum}] Could not get canvas context`);
+                continue;
+              }
+              console.log(`[Fallback Page ${pageNum}] Canvas context obtained`);
+              
+              // Render PDF page to canvas
+              console.log(`[Fallback Page ${pageNum}] Rendering PDF page to canvas...`);
+              await page.render({
+                canvasContext: context,
+                viewport: viewport
+              }).promise;
+              console.log(`[Fallback Page ${pageNum}] Page rendered to canvas successfully`);
+              
+              // Convert canvas to PNG data URL
+              console.log(`[Fallback Page ${pageNum}] Converting canvas to PNG data URL...`);
+              const imageDataUrl = canvas.toDataURL('image/png');
+              console.log(`[Fallback Page ${pageNum}] Data URL created (length: ${imageDataUrl.length} chars)`);
+              
+              // Perform OCR on the data URL string
+              console.log(`[Fallback Page ${pageNum}] Starting Tesseract OCR recognition...`);
+              console.log(`[Fallback Page ${pageNum}] Passing data URL string to Tesseract.recognize()`);
+              const { data: { text } } = await Tesseract.recognize(imageDataUrl, 'eng+heb', {
+                logger: (m: any) => {
+                  if (m.status === 'recognizing text') {
+                    console.log(`[Fallback Page ${pageNum}] OCR Progress: ${Math.round(m.progress * 100)}%`);
+                  }
+                }
+              });
+              console.log(`[Fallback Page ${pageNum}] Tesseract OCR executed successfully`);
+              
+              if (text && text.trim().length > 0) {
+                ocrText += text.trim() + '\n';
+                console.log(`[Fallback Page ${pageNum}] OCR extracted ${text.length} characters`);
+                console.log(`[Fallback Page ${pageNum}] OCR text preview:`, text.substring(0, 100));
+              } else {
+                console.warn(`[Fallback Page ${pageNum}] OCR returned no text`);
+              }
+            } catch (pageError) {
+              console.error(`[Fallback Page ${pageNum}] Error processing page for OCR:`, pageError);
+            }
+          }
+          
+          // Concatenate OCR results from all pages
+          const ocrTextTrimmed = ocrText.trim();
+          console.log(`OCR fallback complete: ${ocrTextTrimmed.length} total characters from all ${ocrMaxPages} pages`);
+          
+          if (ocrTextTrimmed.length > 0) {
+            console.log(`OCR fallback successful: ${ocrTextTrimmed.length} characters extracted`);
+            return ocrTextTrimmed;
+          } else {
+            console.warn('OCR fallback found no text from any page');
+          }
+        }
+      } catch (ocrError: any) {
+        console.error('OCR fallback also failed:', ocrError);
+        console.error('OCR fallback error details:', {
+          message: ocrError?.message,
+          stack: ocrError?.stack
+        });
+      }
+      
+      // If all methods fail, return empty string (will trigger filename-based analysis)
+      return '';
     }
   }
 
   // Images - extract text using OCR (Tesseract.js)
-  if (fileType.startsWith('image/')) {
+  // Support: jpg, jpeg, png, and other image types
+  if (fileType.startsWith('image/') || 
+      fileName.endsWith('.jpg') || 
+      fileName.endsWith('.jpeg') || 
+      fileName.endsWith('.png') ||
+      fileName.endsWith('.gif') ||
+      fileName.endsWith('.bmp') ||
+      fileName.endsWith('.webp')) {
     try {
-      console.log('Starting OCR for image...');
+      console.log('Starting OCR for image file...');
       // Dynamically import Tesseract
       const Tesseract = await import('tesseract.js');
       
@@ -142,10 +501,11 @@ export async function extractTextFromFile(file: File): Promise<string> {
       
       const extractedText = text.trim();
       console.log(`OCR extracted ${extractedText.length} characters from image`);
+      console.log('OCR text preview (first 200 chars):', extractedText.substring(0, 200));
       
       return extractedText || `Image document: ${file.name}`;
     } catch (error) {
-      console.error('Error performing OCR:', error);
+      console.error('Error performing OCR on image:', error);
       // Fallback to filename
       return `Image document: ${file.name}`;
     }
@@ -300,7 +660,7 @@ export async function analyzeDocument(
   const typePatterns = [
     // Lab tests - high confidence
     { 
-      keywords: ['תוצאות בדיקה', 'בדיקת דם', 'בדיקות מעבדה', 'lab', 'blood test', 'laboratory', 'cbc', 'hemoglobin', 'glucose', 'תוצאות', 'בדיקה'],
+      keywords: ['תוצאות בדיקה', 'בדיקת דם', 'בדיקות מעבדה', 'lab', 'blood test', 'laboratory', 'cbc', 'hemoglobin', 'glucose', 'תוצאות', 'בדיקה', 'test results', 'lab results', 'blood work', 'hematology', 'biochemistry', 'serum', 'plasma'],
       type: 'Lab test / Blood test',
       score: 10
     },
@@ -399,12 +759,51 @@ export async function processDocument(
   apiKey?: string
 ): Promise<DocumentAnalysis> {
   try {
+    console.log(`Processing document: ${file.name} (${file.type}, ${file.size} bytes)`);
     const text = await extractTextFromFile(file);
+    console.log(`Extracted text length: ${text.length} characters`);
+    console.log('Extracted text preview:', text.substring(0, 300));
+    
+    // Check if we got meaningful text (not just fallback message)
+    // Only filter out obvious fallback messages, not short but valid text
+    const isFallbackMessage = text.includes('Document:') && 
+                              (text.includes('(empty PDF)') || 
+                               text.includes('(no extractable text found)') ||
+                               text.length < 30);
+    
+    if (isFallbackMessage) {
+      console.warn('No meaningful text extracted, using filename for analysis');
+      // Pass both text and filename for better analysis
+      return await analyzeDocument('', file.name, apiKey);
+    }
+    
+    // If text is empty or very short, still try to analyze with filename
+    if (!text || text.trim().length === 0) {
+      console.warn('Empty text extracted, using filename for analysis');
+      return await analyzeDocument('', file.name, apiKey);
+    }
+    
     // Pass both text and filename for better analysis
     return await analyzeDocument(text, file.name, apiKey);
   } catch (error: any) {
     console.error('Error processing document:', error);
-    // Don't show error to user, just return basic analysis based on filename
-    return await analyzeDocument('', file.name, apiKey);
+    console.error('Error details:', {
+      message: error?.message,
+      stack: error?.stack,
+      name: error?.name
+    });
+    
+    // Try to analyze with just filename if extraction fails
+    try {
+      return await analyzeDocument('', file.name, apiKey);
+    } catch (analysisError) {
+      console.error('Error in fallback analysis:', analysisError);
+      // Return minimal analysis
+      return {
+        document_date: 'Not found',
+        document_type: 'Unknown',
+        summary: `Error processing document: ${error?.message || 'Unknown error'}. Please try again or upload a different file.`,
+      };
+    }
   }
 }

@@ -4,6 +4,7 @@ import logoImage from '../assets/logo.jpeg';
 import type { User } from '../types/User';
 import type { Clinic } from '../types/Clinic';
 import { supabase } from '../supabaseClient';
+import { processDocument } from '../services/documentAnalysis';
 
 interface UploadPageProps {
   user: User;
@@ -19,6 +20,7 @@ export default function UploadPage({ user, selectedClinicId, onBack, onUploadSuc
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadSuccess, setUploadSuccess] = useState(false);
+  const [analyzing, setAnalyzing] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -101,14 +103,33 @@ export default function UploadPage({ user, selectedClinicId, onBack, onUploadSuc
 
     setUploading(true);
     setUploadError(null);
+    setAnalyzing(true);
 
     try {
-      // Generate unique file path
+      // Step 1: Analyze document (OCR + NLP) to extract summary, date, and category
+      console.log('Starting document analysis (OCR + NLP)...');
+      let documentAnalysis = null;
+      try {
+        documentAnalysis = await processDocument(selectedFile);
+        console.log('Document analysis complete:', {
+          date: documentAnalysis.document_date,
+          type: documentAnalysis.document_type,
+          summaryLength: documentAnalysis.summary?.length || 0
+        });
+      } catch (analysisError: any) {
+        console.error('Error during document analysis:', analysisError);
+        // Continue with upload even if analysis fails
+        console.warn('Continuing with upload despite analysis error');
+      }
+      setAnalyzing(false);
+
+      // Step 2: Generate unique file path
       const fileExt = selectedFile.name.split('.').pop();
       const fileName = `${user.id}_${Date.now()}.${fileExt}`;
       const filePath = `${user.id}/${fileName}`;
 
-      // Upload file to Supabase Storage
+      // Step 3: Upload file to Supabase Storage
+      console.log('Uploading file to storage...');
       const { data: uploadData, error: uploadError } = await supabase.storage
         .from('documents')
         .upload(filePath, selectedFile, {
@@ -139,25 +160,68 @@ export default function UploadPage({ user, selectedClinicId, onBack, onUploadSuc
           throw uploadError;
         }
       }
+      console.log('File uploaded to storage successfully');
 
       // Get public URL (or signed URL for private buckets)
       const { data: urlData } = supabase.storage
         .from('documents')
         .getPublicUrl(filePath);
 
-      // Save document metadata to database
+      // Step 4: Prepare data for database insertion
+      // Use analyzed date if available, otherwise use today's date
+      const documentDateToSave = documentAnalysis?.document_date && documentAnalysis.document_date !== 'Not found'
+        ? documentAnalysis.document_date
+        : new Date().toISOString().split('T')[0];
+
+      // Prepare file type and document category
+      // type = the file type (e.g., "pdf", "png", "application/pdf", "image/png")
+      // category = the document category from analysis (e.g., "Lab test / Blood test", "Medical referral")
+      const fileTypeToSave = selectedFile.type || selectedFile.name.split('.').pop() || 'unknown';
+      const documentCategoryToSave = documentAnalysis?.document_type || null;
+
+      // Get the summary from analysis
+      const summaryText = documentAnalysis?.summary || '';
+
+      // Step 5: Save document metadata to database (including analysis results)
+      console.log('Saving document to database with analysis results...');
+      console.log('Document data:', {
+        date: documentDateToSave,
+        fileType: fileTypeToSave,
+        category: documentCategoryToSave,
+        summaryLength: summaryText.length
+      });
+
+      // Try to insert with both old and new schema columns
+      const insertData: any = {
+        user_id: user.id,
+        clinic_id: selectedClinic.id,
+        file_name: selectedFile.name,
+        file_path: filePath,
+        file_size: selectedFile.size,
+        file_type: fileTypeToSave,
+      };
+
+      // Add analysis results (try both old and new column names)
+      // Old schema: name, date-upload, type, summary, category
+      // New schema: file_name, uploaded_at, file_type, summary (if exists)
+      insertData['date-upload'] = documentDateToSave;
+      insertData.type = fileTypeToSave; // File type (e.g., "pdf", "png", "application/pdf")
+      insertData.category = documentCategoryToSave; // Document category from analysis (e.g., "Lab test / Blood test")
+      insertData.summary = summaryText || null;
+      
+      // Also try name field (old schema)
+      const nameWithPath = `${selectedFile.name}|${filePath}`;
+      insertData.name = nameWithPath;
+
       const { error: dbError } = await supabase
         .from('documents')
-        .insert({
-          user_id: user.id,
-          clinic_id: selectedClinic.id,
-          file_name: selectedFile.name,
-          file_path: filePath,
-          file_size: selectedFile.size,
-          file_type: selectedFile.type || selectedFile.name.split('.').pop(),
-        });
+        .insert(insertData);
 
-      if (dbError) throw dbError;
+      if (dbError) {
+        console.error('Database error:', dbError);
+        throw dbError;
+      }
+      console.log('Document saved to database successfully');
 
       setUploadSuccess(true);
       setSelectedFile(null);
@@ -177,6 +241,7 @@ export default function UploadPage({ user, selectedClinicId, onBack, onUploadSuc
       setUploadError(err.message || 'שגיאה בהעלאת הקובץ. אנא נסו שוב.');
     } finally {
       setUploading(false);
+      setAnalyzing(false);
     }
   };
 
@@ -298,7 +363,7 @@ export default function UploadPage({ user, selectedClinicId, onBack, onUploadSuc
             onClick={handleUpload}
             disabled={!selectedFile || !selectedClinic || uploading || uploadSuccess}
           >
-            {uploading ? 'מעלה...' : uploadSuccess ? 'הועלה בהצלחה!' : 'העלה מסמך'}
+            {analyzing ? 'סורק ומנתח...' : uploading ? 'מעלה...' : uploadSuccess ? 'הועלה בהצלחה!' : 'העלה מסמך'}
           </button>
         </div>
       </main>
