@@ -207,10 +207,8 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
         } else {
           setDocumentDate(''); // Let user fill it manually
         }
-        // Set category/type - be more lenient to show any detected category
+        // Set category/type - show any detected category (including "Unidentified" for low confidence)
         if (analysis.document_type && 
-            analysis.document_type !== 'Unknown' && 
-            analysis.document_type !== 'Other / Unknown' &&
             analysis.document_type.trim().length > 0) {
           setDocumentCategory(analysis.document_type);
           console.log('Document category extracted:', analysis.document_type);
@@ -277,10 +275,8 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
         } else {
           setDocumentDate(''); // Let user fill it manually
         }
-        // Set category/type - be more lenient to show any detected category
+        // Set category/type - show any detected category (including "Unidentified" for low confidence)
         if (analysis.document_type && 
-            analysis.document_type !== 'Unknown' && 
-            analysis.document_type !== 'Other / Unknown' &&
             analysis.document_type.trim().length > 0) {
           setDocumentCategory(analysis.document_type);
           console.log('Document category extracted:', analysis.document_type);
