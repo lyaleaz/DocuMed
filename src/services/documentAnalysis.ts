@@ -724,16 +724,23 @@ export async function analyzeDocument(
       const matches = pattern.keywords.filter(keyword => fileNameLower.includes(keyword));
       if (matches.length > 0) {
         docType = pattern.type;
+        confidence = pattern.score; // Set confidence from filename match
         break;
       }
     }
+  }
+
+  // Mark documents with low confidence as "Unidentified" (subtask 8.4)
+  // Low confidence = score < 7 or no matches found
+  if (confidence < 7 || confidence === 0) {
+    docType = 'Unidentified';
   }
 
   // Generate a simple summary
   const summaryText = textToAnalyze.length > 200 
     ? textToAnalyze.substring(0, 200) + '...'
     : textToAnalyze;
-  const summary = docType !== 'Other / Unknown' && docType !== 'Unknown'
+  const summary = docType !== 'Other / Unknown' && docType !== 'Unknown' && docType !== 'Unidentified'
     ? `This is a ${docType.toLowerCase()}. ${summaryText}`
     : summaryText;
 
