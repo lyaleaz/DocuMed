@@ -4,6 +4,66 @@ import logoImage from '../assets/logo.jpeg';
 import { supabase } from '../supabaseClient';
 import type { User } from '../types/User';
 
+// Component for downloading documents with signed URLs
+function DocumentDownloadButton({ filePath }: { filePath: string }) {
+  const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const getDownloadUrl = async () => {
+      try {
+        // Try to get signed URL (for private buckets)
+        const { data, error } = await supabase.storage
+          .from('documents')
+          .createSignedUrl(filePath, 3600); // 1 hour expiry
+
+        if (error) {
+          // Fallback to public URL if signed URL fails
+          const { data: publicData } = supabase.storage
+            .from('documents')
+            .getPublicUrl(filePath);
+          setDownloadUrl(publicData.publicUrl);
+        } else {
+          setDownloadUrl(data.signedUrl);
+        }
+      } catch (err) {
+        console.error('Error getting download URL:', err);
+        // Fallback to public URL
+        const { data: publicData } = supabase.storage
+          .from('documents')
+          .getPublicUrl(filePath);
+        setDownloadUrl(publicData.publicUrl);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    if (filePath) {
+      getDownloadUrl();
+    }
+  }, [filePath]);
+
+  if (loading || !downloadUrl) {
+    return (
+      <button className="shared-document-download" disabled>
+        ⏳
+      </button>
+    );
+  }
+
+  return (
+    <a
+      href={downloadUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="shared-document-download"
+      title="הורדה"
+    >
+      ⬇️
+    </a>
+  );
+}
+
 interface AdminHomePageProps {
   user: User;
   onLogout?: () => void;
@@ -16,12 +76,27 @@ interface Patient {
   email: string;
 }
 
+interface SharedDocument {
+  id: number;
+  document_id: number;
+  file_name: string;
+  file_path: string;
+  file_type: string;
+  uploaded_at: string;
+  user_id: number;
+  user_name: string;
+  user_email: string;
+  shared_at: string;
+}
+
 export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
   const [selectedPatient, setSelectedPatient] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [patients, setPatients] = useState<Patient[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [sharedDocuments, setSharedDocuments] = useState<SharedDocument[]>([]);
+  const [documentsLoading, setDocumentsLoading] = useState(true);
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
@@ -29,6 +104,98 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
       onLogout();
     }
   };
+
+  // Fetch shared documents for this clinic
+  useEffect(() => {
+    const fetchSharedDocuments = async () => {
+      try {
+        setDocumentsLoading(true);
+        
+        // Get clinic ID from user (clinic users have their clinic ID as their user ID)
+        const clinicId = user.id;
+        
+        // Fetch documents shared with this clinic
+        const { data: sharesData, error: sharesError } = await supabase
+          .from('document_clinics')
+          .select(`
+            id,
+            document_id,
+            shared_at,
+            documents:document_id (
+              id,
+              name,
+              file_name,
+              file_path,
+              file_type,
+              type,
+              uploaded_at,
+              "date-upload",
+              user_id
+            )
+          `)
+          .eq('clinic_id', clinicId)
+          .order('shared_at', { ascending: false });
+
+        if (sharesError) {
+          console.error('Error fetching shared documents:', sharesError);
+          return;
+        }
+
+        if (sharesData) {
+          // Fetch user information for all documents
+          const documentIds = sharesData.map((share: any) => share.documents?.id).filter(Boolean);
+          const userIds = [...new Set(sharesData.map((share: any) => share.documents?.user_id).filter(Boolean))];
+          
+          let usersMap = new Map();
+          if (userIds.length > 0) {
+            const { data: usersData } = await supabase
+              .from('users')
+              .select('id, name, email')
+              .in('id', userIds);
+            
+            if (usersData) {
+              usersMap = new Map(usersData.map((u: any) => [u.id, u]));
+            }
+          }
+          
+          const mappedDocuments: SharedDocument[] = sharesData
+            .map((share: any) => {
+              const doc = share.documents;
+              if (!doc) return null;
+              
+              // Parse file name from name field (format: "filename|path" or just "filename")
+              const nameParts = (doc.name || '').split('|');
+              const fileName = nameParts[0] || doc.file_name || 'Unknown';
+              const filePath = nameParts[1] || doc.file_path || '';
+              
+              const userInfo = usersMap.get(doc.user_id) || {};
+              
+              return {
+                id: share.id,
+                document_id: doc.id,
+                file_name: fileName,
+                file_path: filePath,
+                file_type: doc.file_type || doc.type || 'unknown',
+                uploaded_at: doc.uploaded_at || doc['date-upload'] || new Date().toISOString(),
+                user_id: doc.user_id,
+                user_name: userInfo.name || 'ללא שם',
+                user_email: userInfo.email || 'ללא אימייל',
+                shared_at: share.shared_at,
+              };
+            })
+            .filter((doc: SharedDocument | null) => doc !== null) as SharedDocument[];
+          
+          setSharedDocuments(mappedDocuments);
+        }
+      } catch (err) {
+        console.error('Error fetching shared documents:', err);
+      } finally {
+        setDocumentsLoading(false);
+      }
+    };
+
+    fetchSharedDocuments();
+  }, [user.id]);
 
   useEffect(() => {
     const fetchUsers = async () => {
@@ -99,21 +266,59 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
 
       {}
       <main className="admin-main-content">
-        {/* Left Side - Document Viewer */}
+          {/* Left Side - Shared Documents Viewer */}
         <div className="admin-document-viewer">
-          {!selectedPatient ? (
-            <div className="select-patient-card">
-              <div className="select-patient-icon">📄</div>
-              <h2 className="select-patient-title">בחרו מטופל</h2>
-              <p className="select-patient-text">
-                בחרו מטופל מהרשימה כדי לצפות במסמכים שלו
-              </p>
-            </div>
-          ) : (
-            <div className="patient-documents-viewer">
-              <p className="empty-state">אין מסמכים להצגה</p>
-            </div>
-          )}
+          <div className="shared-documents-section">
+            <h2 className="shared-documents-title">מסמכים משותפים</h2>
+            {documentsLoading ? (
+              <p className="empty-state">טוען מסמכים...</p>
+            ) : sharedDocuments.length === 0 ? (
+              <div className="select-patient-card">
+                <div className="select-patient-icon">📄</div>
+                <h2 className="select-patient-title">אין מסמכים משותפים</h2>
+                <p className="select-patient-text">
+                  מטופלים עדיין לא שיתפו מסמכים עם המרפאה
+                </p>
+              </div>
+            ) : (
+              <div className="shared-documents-list">
+                {sharedDocuments.map((doc) => {
+                  const formattedDate = new Date(doc.uploaded_at).toLocaleDateString('he-IL', {
+                    day: '2-digit',
+                    month: '2-digit',
+                    year: 'numeric'
+                  });
+                  
+                  const fileExt = doc.file_name.split('.').pop()?.toUpperCase() || 'FILE';
+                  
+                  return (
+                    <div key={doc.id} className="shared-document-item">
+                      <div className="shared-document-header">
+                        <span className="document-icon-small">📄</span>
+                        <div className="shared-document-info">
+                          <div className="shared-document-name">{doc.file_name}</div>
+                          <div className="shared-document-patient">
+                            מטופל: {doc.user_name} ({doc.user_email})
+                          </div>
+                        </div>
+                      </div>
+                      <div className="shared-document-details">
+                        <span className="file-type-badge">{fileExt}</span>
+                        <span className="shared-document-date">{formattedDate}</span>
+                        {doc.file_path ? (
+                          <DocumentDownloadButton filePath={doc.file_path} />
+                        ) : (
+                          <span className="shared-document-download disabled" title="קובץ לא זמין">
+                            ⬇️
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
 
         {}

@@ -216,6 +216,26 @@
   box-shadow: 0 2px 4px rgba(16, 185, 129, 0.25);
 }
 
+.join-clinic-join-btn:disabled {
+  background: #e5e7eb;
+  color: #9ca3af;
+  cursor: not-allowed;
+  box-shadow: none;
+  transform: none;
+}
+
+.join-clinic-join-btn.joined {
+  background: #d1d5db;
+  color: #6b7280;
+  cursor: default;
+}
+
+.join-clinic-join-btn.joined:hover {
+  background: #d1d5db;
+  transform: none;
+  box-shadow: none;
+}
+
 /* Loading, Error, and Empty States */
 .join-clinic-loading,
 .join-clinic-error,
@@ -229,6 +249,34 @@
 
 .join-clinic-error {
   color: #ef4444;
+}
+
+/* Error and Success Messages */
+.join-clinic-message {
+  padding: 12px 16px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: center;
+  margin-top: 8px;
+}
+
+.join-clinic-error-message {
+  background-color: #fef2f2;
+  color: #dc2626;
+  border: 1px solid #fecaca;
+}
+
+.join-clinic-success-message {
+  background-color: #f0fdf4;
+  color: #16a34a;
+  border: 1px solid #bbf7d0;
+}
+
+.join-clinic-warning-message {
+  background-color: #fffbeb;
+  color: #d97706;
+  border: 1px solid #fde68a;
 }
 
 /* Back to Dashboard Link */

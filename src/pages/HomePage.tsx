@@ -85,6 +85,10 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
   const [documentDate, setDocumentDate] = useState<string>('');
   const [documentCategory, setDocumentCategory] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
+  const [joinedClinics, setJoinedClinics] = useState<Array<{ id: number | string; name: string }>>([]);
+  const [selectedClinicIds, setSelectedClinicIds] = useState<Set<number | string>>(new Set());
+  const [documentClinicShares, setDocumentClinicShares] = useState<Map<number, Set<number | string>>>(new Map());
+  const [savingShares, setSavingShares] = useState<Set<number>>(new Set());
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -94,6 +98,48 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
     }, 5000);
     return () => clearTimeout(timer);
   }, []);
+
+  // Fetch user's joined clinics
+  useEffect(() => {
+    const fetchJoinedClinics = async () => {
+      try {
+        // Fetch clinics the user has joined
+        const { data: joinedData, error: joinedError } = await supabase
+          .from('user_clinics')
+          .select('clinic_id, clinic:clinic_id(id, "clinic-name")')
+          .eq('user_id', user.id);
+
+        if (joinedError) {
+          console.error('Error fetching joined clinics:', joinedError);
+          // If table doesn't exist, silently fail - user just won't see clinic options
+          return;
+        }
+
+        if (joinedData) {
+          // Map the data to get clinic info
+          const clinics: Array<{ id: number | string; name: string }> = joinedData
+            .map((row: any) => {
+              const clinic = row.clinic;
+              if (clinic) {
+                return {
+                  id: clinic.id,
+                  name: clinic['clinic-name'] || 'Clinic',
+                };
+              }
+              return null;
+            })
+            .filter((clinic): clinic is { id: number | string; name: string } => clinic !== null)
+            .sort((a, b) => a.name.localeCompare(b.name)); // Sort alphabetically
+
+          setJoinedClinics(clinics);
+        }
+      } catch (err) {
+        console.error('Error fetching joined clinics:', err);
+      }
+    };
+
+    fetchJoinedClinics();
+  }, [user.id]);
 
 
   const fetchDocuments = async () => {
@@ -144,6 +190,28 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
         
         // Count total documents for this user
         setTotalDocuments(mapped.length);
+
+        // Fetch existing document-clinic shares
+        if (mapped.length > 0) {
+          const documentIds = mapped.map(doc => doc.id);
+          const { data: sharesData, error: sharesError } = await supabase
+            .from('document_clinics')
+            .select('document_id, clinic_id')
+            .in('document_id', documentIds);
+
+          if (!sharesError && sharesData) {
+            const sharesMap = new Map<number, Set<number | string>>();
+            sharesData.forEach((share: any) => {
+              const docId = share.document_id;
+              const clinicId = share.clinic_id;
+              if (!sharesMap.has(docId)) {
+                sharesMap.set(docId, new Set());
+              }
+              sharesMap.get(docId)!.add(clinicId);
+            });
+            setDocumentClinicShares(sharesMap);
+          }
+        }
       }
     } catch (err: any) {
       console.error('Error fetching documents:', err);
@@ -162,6 +230,51 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
     }
   };
 
+  const handleDocumentClinicShare = async (documentId: number, clinicId: number | string, shouldShare: boolean) => {
+    try {
+      if (shouldShare) {
+        // Add share
+        const { error } = await supabase
+          .from('document_clinics')
+          .insert({
+            document_id: documentId,
+            clinic_id: clinicId,
+          });
+
+        if (error) {
+          console.error('Error sharing document with clinic:', error);
+          // Revert local state on error
+          const newSharesMap = new Map(documentClinicShares);
+          const currentShares = newSharesMap.get(documentId) || new Set();
+          const revertedShares = new Set(currentShares);
+          revertedShares.delete(clinicId);
+          newSharesMap.set(documentId, revertedShares);
+          setDocumentClinicShares(newSharesMap);
+        }
+      } else {
+        // Remove share
+        const { error } = await supabase
+          .from('document_clinics')
+          .delete()
+          .eq('document_id', documentId)
+          .eq('clinic_id', clinicId);
+
+        if (error) {
+          console.error('Error removing document share:', error);
+          // Revert local state on error
+          const newSharesMap = new Map(documentClinicShares);
+          const currentShares = newSharesMap.get(documentId) || new Set();
+          const revertedShares = new Set(currentShares);
+          revertedShares.add(clinicId);
+          newSharesMap.set(documentId, revertedShares);
+          setDocumentClinicShares(newSharesMap);
+        }
+      }
+    } catch (err) {
+      console.error('Error handling document clinic share:', err);
+    }
+  };
+
   const handleFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (file) {
@@ -177,6 +290,7 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
       setDocumentDate('');
       setDocumentCategory('');
       setNotes('');
+      setSelectedClinicIds(new Set()); // Reset clinic selection when new file is selected
 
       // Automatically analyze the document
       try {
@@ -245,6 +359,7 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
       setDocumentDate('');
       setDocumentCategory('');
       setNotes('');
+      setSelectedClinicIds(new Set()); // Reset clinic selection when new file is selected
 
       // Automatically analyze the document
       try {
@@ -400,7 +515,7 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
         ? `${summaryText}${summaryText ? '\n\n' : ''}הערות: ${notes}`
         : summaryText;
       
-      const { error: dbError } = await supabase
+      const { data: documentData, error: dbError } = await supabase
         .from('documents')
         .insert({
           name: nameWithPath, // Store filename and path
@@ -408,7 +523,9 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
           category: documentCategoryToSave, // Document category from NLP analysis (e.g., "Lab test / Blood test")
           'date-upload': documentDateToSave, // Date extracted from document content (not upload date)
           summary: fullSummary || null, // Summary from NLP analysis + user notes
-        });
+        })
+        .select('id')
+        .single();
 
       if (dbError) {
         console.error('Database error details:', dbError);
@@ -421,6 +538,26 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
           throw new Error('שגיאת הרשאות. אנא הרצו את fix_rls_simple.sql ב-SQL Editor כדי לתקן את מדיניות ה-RLS.');
         } else {
           throw new Error(`שגיאה בשמירת המסמך במסד הנתונים: ${dbError.message}`);
+        }
+      }
+
+      // Share document with selected clinics
+      if (documentData && documentData.id && selectedClinicIds.size > 0) {
+        const shareRecords = Array.from(selectedClinicIds).map(clinicId => ({
+          document_id: documentData.id,
+          clinic_id: clinicId,
+        }));
+
+        const { error: shareError } = await supabase
+          .from('document_clinics')
+          .insert(shareRecords);
+
+        if (shareError) {
+          console.error('Error sharing document with clinics:', shareError);
+          // Don't throw - document is already saved, sharing is optional
+          // Just log the error
+        } else {
+          console.log('Document shared with clinics:', Array.from(selectedClinicIds));
         }
       }
 
@@ -526,6 +663,7 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
                           <th className="table-header-name">שם המסמך</th>
                           <th className="table-header-type">סוג</th>
                           <th className="table-header-date">תאריך</th>
+                          <th className="table-header-share">שתף עם מרפאות</th>
                           <th className="table-header-download">הורדה</th>
                         </tr>
                       </thead>
@@ -566,6 +704,10 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
                           const canDownload = doc.file_path && 
                             (doc.file_path.startsWith(`${user.id}/`) || doc.file_path.includes('/'));
                           
+                          // Get clinics this document is shared with
+                          const documentSharedClinics = documentClinicShares.get(doc.id) || new Set<number | string>();
+                          const isSaving = savingShares.has(doc.id);
+                          
                           return (
                             <tr key={doc.id} className="document-table-row">
                               <td className="table-cell-name">
@@ -578,6 +720,109 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
                                 <span className="file-type-badge">{fileExtension}</span>
                               </td>
                               <td className="table-cell-date">{formattedDate}</td>
+                              <td className="table-cell-share">
+                                {joinedClinics.length > 0 ? (
+                                  <div className="document-clinic-selection">
+                                    {/* Selected Clinics List */}
+                                    {documentSharedClinics.size > 0 && (
+                                      <div className="document-clinic-selected-section">
+                                        <div className="document-clinic-section-title">נבחרו ({documentSharedClinics.size})</div>
+                                        <div className="document-clinic-checkboxes selected">
+                                          {joinedClinics
+                                            .filter(clinic => documentSharedClinics.has(clinic.id))
+                                            .map((clinic) => (
+                                              <label 
+                                                key={clinic.id} 
+                                                className="document-clinic-checkbox-label checked"
+                                                title={isSaving ? 'שומר...' : 'הסר שיתוף'}
+                                              >
+                                                <input
+                                                  type="checkbox"
+                                                  checked={true}
+                                                  disabled={isSaving}
+                                                  onChange={async () => {
+                                                    const shouldShare = false;
+                                                    
+                                                    // Update local state immediately
+                                                    const newSharedClinics = new Set(documentSharedClinics);
+                                                    newSharedClinics.delete(clinic.id);
+                                                    
+                                                    const newSharesMap = new Map(documentClinicShares);
+                                                    newSharesMap.set(doc.id, newSharedClinics);
+                                                    setDocumentClinicShares(newSharesMap);
+                                                    
+                                                    // Save to database
+                                                    setSavingShares(prev => new Set([...prev, doc.id]));
+                                                    await handleDocumentClinicShare(doc.id, clinic.id, shouldShare);
+                                                    setSavingShares(prev => {
+                                                      const newSet = new Set(prev);
+                                                      newSet.delete(doc.id);
+                                                      return newSet;
+                                                    });
+                                                  }}
+                                                  className="document-clinic-checkbox-input"
+                                                />
+                                                <span className="document-clinic-checkbox-text">{clinic.name}</span>
+                                              </label>
+                                            ))}
+                                        </div>
+                                      </div>
+                                    )}
+                                    
+                                    {/* Available Clinics List */}
+                                    {joinedClinics.filter(clinic => !documentSharedClinics.has(clinic.id)).length > 0 && (
+                                      <div className="document-clinic-available-section">
+                                        <div className="document-clinic-section-title">זמין</div>
+                                        <div className="document-clinic-checkboxes available">
+                                          {joinedClinics
+                                            .filter(clinic => !documentSharedClinics.has(clinic.id))
+                                            .map((clinic) => (
+                                              <label 
+                                                key={clinic.id} 
+                                                className="document-clinic-checkbox-label"
+                                                title={isSaving ? 'שומר...' : 'שתף עם מרפאה זו'}
+                                              >
+                                                <input
+                                                  type="checkbox"
+                                                  checked={false}
+                                                  disabled={isSaving}
+                                                  onChange={async () => {
+                                                    const shouldShare = true;
+                                                    
+                                                    // Update local state immediately
+                                                    const newSharedClinics = new Set(documentSharedClinics);
+                                                    newSharedClinics.add(clinic.id);
+                                                    
+                                                    const newSharesMap = new Map(documentClinicShares);
+                                                    newSharesMap.set(doc.id, newSharedClinics);
+                                                    setDocumentClinicShares(newSharesMap);
+                                                    
+                                                    // Save to database
+                                                    setSavingShares(prev => new Set([...prev, doc.id]));
+                                                    await handleDocumentClinicShare(doc.id, clinic.id, shouldShare);
+                                                    setSavingShares(prev => {
+                                                      const newSet = new Set(prev);
+                                                      newSet.delete(doc.id);
+                                                      return newSet;
+                                                    });
+                                                  }}
+                                                  className="document-clinic-checkbox-input"
+                                                />
+                                                <span className="document-clinic-checkbox-text">{clinic.name}</span>
+                                              </label>
+                                            ))}
+                                        </div>
+                                      </div>
+                                    )}
+                                    
+                                    {isSaving && (
+                                      <div className="document-clinic-saving">שומר...</div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="no-clinics-message">אין מרפאות</span>
+                                )}
+                              </td>
                               <td className="table-cell-download">
                                 {canDownload ? (
                                   <DocumentDownloadButton filePath={doc.file_path} />
@@ -719,6 +964,42 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
                     placeholder="הוסיפו הערות או תיאור..."
                     rows={3}
                   />
+                </div>
+              )}
+
+              {/* Share with Clinics Section */}
+              {selectedFile && joinedClinics.length > 0 && (
+                <div className="share-clinics-section">
+                  <label className="share-clinics-label">
+                    <span className="field-icon">🏥</span>
+                    שתף עם מרפאות (אופציונלי)
+                  </label>
+                  <div className="share-clinics-list">
+                    {joinedClinics.map((clinic) => (
+                      <label key={clinic.id} className="share-clinic-item">
+                        <input
+                          type="checkbox"
+                          checked={selectedClinicIds.has(clinic.id)}
+                          onChange={(e) => {
+                            const newSet = new Set(selectedClinicIds);
+                            if (e.target.checked) {
+                              newSet.add(clinic.id);
+                            } else {
+                              newSet.delete(clinic.id);
+                            }
+                            setSelectedClinicIds(newSet);
+                          }}
+                          className="share-clinic-checkbox"
+                        />
+                        <span className="share-clinic-name">{clinic.name}</span>
+                      </label>
+                    ))}
+                  </div>
+                  {selectedClinicIds.size > 0 && (
+                    <div className="share-clinics-selected">
+                      נבחרו {selectedClinicIds.size} מרפאות
+                    </div>
+                  )}
                 </div>
               )}
 

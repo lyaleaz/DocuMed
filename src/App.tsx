@@ -56,6 +56,7 @@ function App() {
     if (patientPage === 'join-clinic') {
       return (
         <JoinClinicPage 
+          user={user}
           onBack={() => setPatientPage('home')}
         />
       );

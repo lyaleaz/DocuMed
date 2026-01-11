@@ -303,6 +303,12 @@
   text-align: left;
 }
 
+.table-header-share {
+  text-align: right;
+  width: 220px;
+  font-size: 13px;
+}
+
 .table-header-download {
   text-align: center;
   width: 80px;
@@ -338,6 +344,148 @@
 .table-cell-date {
   text-align: left;
   color: #6b7280;
+}
+
+.table-cell-share {
+  text-align: right;
+  padding: 8px;
+  vertical-align: middle;
+  min-width: 200px;
+}
+
+.document-clinic-selection {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.document-clinic-selected-section,
+.document-clinic-available-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.document-clinic-section-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #6b7280;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  padding: 4px 8px;
+}
+
+.document-clinic-selected-section .document-clinic-section-title {
+  color: #059669;
+}
+
+.document-clinic-checkboxes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 120px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 6px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: white;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+.document-clinic-checkboxes.selected {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+  max-height: 100px;
+}
+
+.document-clinic-checkboxes.available {
+  max-height: 150px;
+}
+
+.document-clinic-checkboxes::-webkit-scrollbar {
+  width: 6px;
+}
+
+.document-clinic-checkboxes::-webkit-scrollbar-track {
+  background: #f1f5f9;
+  border-radius: 3px;
+}
+
+.document-clinic-checkboxes::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 3px;
+}
+
+.document-clinic-checkboxes::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+.document-clinic-checkbox-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.2s;
+  font-size: 13px;
+  user-select: none;
+  background: transparent;
+  border: 1px solid transparent;
+}
+
+.document-clinic-checkbox-label:hover {
+  background-color: #f9fafb;
+}
+
+.document-clinic-checkbox-label.checked {
+  background-color: #f0fdf4;
+}
+
+.document-clinic-checkbox-input {
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+  accent-color: #14b8a6;
+  flex-shrink: 0;
+}
+
+.document-clinic-checkbox-input:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.document-clinic-checkbox-input:disabled + .document-clinic-checkbox-text {
+  opacity: 0.6;
+}
+
+.document-clinic-checkbox-text {
+  color: #111827;
+  flex: 1;
+  text-align: right;
+  transition: color 0.2s;
+}
+
+.document-clinic-checkbox-input:checked + .document-clinic-checkbox-text {
+  color: #059669;
+  font-weight: 600;
+}
+
+.document-clinic-saving {
+  font-size: 11px;
+  color: #6b7280;
+  font-style: italic;
+  text-align: center;
+  padding: 4px;
+  margin-top: 4px;
+}
+
+.no-clinics-message {
+  font-size: 12px;
+  color: #9ca3af;
+  font-style: italic;
+  text-align: center;
 }
 
 .table-cell-download {
@@ -687,6 +835,75 @@
 
 .notes-input::placeholder {
   color: #9ca3af;
+}
+
+/* Share with Clinics Section */
+.share-clinics-section {
+  margin-top: 20px;
+  padding: 16px;
+  background: #f9fafb;
+  border-radius: 8px;
+  border: 1px solid #e5e7eb;
+}
+
+.share-clinics-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #111827;
+  margin-bottom: 12px;
+}
+
+.share-clinics-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 200px;
+  overflow-y: auto;
+  padding: 8px 0;
+}
+
+.share-clinic-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  background: white;
+  border-radius: 6px;
+  border: 1px solid #e5e7eb;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.share-clinic-item:hover {
+  background: #f3f4f6;
+  border-color: #d1d5db;
+}
+
+.share-clinic-checkbox {
+  width: 18px;
+  height: 18px;
+  cursor: pointer;
+  accent-color: #14b8a6;
+}
+
+.share-clinic-name {
+  font-size: 14px;
+  color: #111827;
+  flex: 1;
+}
+
+.share-clinics-selected {
+  margin-top: 12px;
+  padding: 8px 12px;
+  background: #ecfdf5;
+  border: 1px solid #bbf7d0;
+  border-radius: 6px;
+  font-size: 13px;
+  color: #16a34a;
+  text-align: center;
 }
 
 /* Success Notification */
