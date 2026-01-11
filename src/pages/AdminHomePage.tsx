@@ -87,6 +87,7 @@ interface SharedDocument {
   user_name: string;
   user_email: string;
   shared_at: string;
+  accepted_at: string | null;
 }
 
 export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
@@ -97,6 +98,7 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
   const [error, setError] = useState<string | null>(null);
   const [sharedDocuments, setSharedDocuments] = useState<SharedDocument[]>([]);
   const [documentsLoading, setDocumentsLoading] = useState(true);
+  const [acceptingDocuments, setAcceptingDocuments] = useState<Set<number>>(new Set());
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
@@ -121,6 +123,7 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
             id,
             document_id,
             shared_at,
+            accepted_at,
             documents:document_id (
               id,
               name,
@@ -181,6 +184,7 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
                 user_name: userInfo.name || 'ללא שם',
                 user_email: userInfo.email || 'ללא אימייל',
                 shared_at: share.shared_at,
+                accepted_at: share.accepted_at || null,
               };
             })
             .filter((doc: SharedDocument | null) => doc !== null) as SharedDocument[];
@@ -240,6 +244,41 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
     setSelectedPatient(patientId);
   };
 
+  const handleAcceptDocument = async (shareId: number, documentId: number) => {
+    try {
+      setAcceptingDocuments(prev => new Set([...prev, shareId]));
+      
+      const { error } = await supabase
+        .from('document_clinics')
+        .update({ accepted_at: new Date().toISOString() })
+        .eq('id', shareId);
+
+      if (error) {
+        console.error('Error accepting document:', error);
+        alert('שגיאה באישור המסמך. אנא נסו שוב.');
+        return;
+      }
+
+      // Update local state
+      setSharedDocuments(prev => 
+        prev.map(doc => 
+          doc.id === shareId 
+            ? { ...doc, accepted_at: new Date().toISOString() }
+            : doc
+        )
+      );
+    } catch (err) {
+      console.error('Error accepting document:', err);
+      alert('שגיאה באישור המסמך. אנא נסו שוב.');
+    } finally {
+      setAcceptingDocuments(prev => {
+        const newSet = new Set(prev);
+        newSet.delete(shareId);
+        return newSet;
+      });
+    }
+  };
+
   return (
     <div className="admin-homepage-container" dir="rtl">
       {}
@@ -291,6 +330,9 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
                   
                   const fileExt = doc.file_name.split('.').pop()?.toUpperCase() || 'FILE';
                   
+                  const isAccepted = doc.accepted_at !== null;
+                  const isAccepting = acceptingDocuments.has(doc.id);
+                  
                   return (
                     <div key={doc.id} className="shared-document-item">
                       <div className="shared-document-header">
@@ -305,6 +347,20 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
                       <div className="shared-document-details">
                         <span className="file-type-badge">{fileExt}</span>
                         <span className="shared-document-date">{formattedDate}</span>
+                        {!isAccepted ? (
+                          <button
+                            className="accept-document-btn"
+                            onClick={() => handleAcceptDocument(doc.id, doc.document_id)}
+                            disabled={isAccepting}
+                            title="אשר מסמך"
+                          >
+                            {isAccepting ? 'מאשר...' : '✓ אשר'}
+                          </button>
+                        ) : (
+                          <span className="accepted-badge" title={`אושר ב-${new Date(doc.accepted_at).toLocaleDateString('he-IL')}`}>
+                            ✓ אושר
+                          </span>
+                        )}
                         {doc.file_path ? (
                           <DocumentDownloadButton filePath={doc.file_path} />
                         ) : (
