@@ -88,6 +88,7 @@ interface SharedDocument {
   user_email: string;
   shared_at: string;
   accepted_at: string | null;
+  category: string | null;
 }
 
 export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
@@ -115,6 +116,7 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
         
         // Get clinic ID from user (clinic users have their clinic ID as their user ID)
         const clinicId = user.id;
+        console.log('Fetching documents for clinic ID:', clinicId);
         
         // Fetch documents shared with this clinic
         const { data: sharesData, error: sharesError } = await supabase
@@ -133,6 +135,7 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
               type,
               uploaded_at,
               "date-upload",
+              category,
               user_id
             )
           `)
@@ -141,35 +144,52 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
 
         if (sharesError) {
           console.error('Error fetching shared documents:', sharesError);
+          setSharedDocuments([]);
           return;
         }
 
-        if (sharesData) {
+        console.log('Raw shares data:', sharesData);
+
+        if (sharesData && sharesData.length > 0) {
           // Fetch user information for all documents
-          const documentIds = sharesData.map((share: any) => share.documents?.id).filter(Boolean);
           const userIds = [...new Set(sharesData.map((share: any) => share.documents?.user_id).filter(Boolean))];
+          console.log('User IDs to fetch:', userIds);
           
           let usersMap = new Map();
           if (userIds.length > 0) {
-            const { data: usersData } = await supabase
+            const { data: usersData, error: usersError } = await supabase
               .from('users')
               .select('id, name, email')
               .in('id', userIds);
             
-            if (usersData) {
+            if (usersError) {
+              console.error('Error fetching users:', usersError);
+            } else if (usersData) {
               usersMap = new Map(usersData.map((u: any) => [u.id, u]));
+              console.log('Users map:', usersMap);
             }
           }
           
           const mappedDocuments: SharedDocument[] = sharesData
             .map((share: any) => {
               const doc = share.documents;
-              if (!doc) return null;
+              if (!doc) {
+                console.warn('Share without document:', share);
+                return null;
+              }
               
               // Parse file name from name field (format: "filename|path" or just "filename")
               const nameParts = (doc.name || '').split('|');
               const fileName = nameParts[0] || doc.file_name || 'Unknown';
               const filePath = nameParts[1] || doc.file_path || '';
+              
+              // Get date - prefer date-upload if available, otherwise uploaded_at
+              let dateValue = doc['date-upload'] || doc.uploaded_at;
+              if (dateValue && typeof dateValue === 'string' && !dateValue.includes('T')) {
+                // If it's just a date string (YYYY-MM-DD), convert to ISO
+                dateValue = dateValue + 'T00:00:00Z';
+              }
+              const uploadDate = dateValue || new Date().toISOString();
               
               const userInfo = usersMap.get(doc.user_id) || {};
               
@@ -179,20 +199,26 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
                 file_name: fileName,
                 file_path: filePath,
                 file_type: doc.file_type || doc.type || 'unknown',
-                uploaded_at: doc.uploaded_at || doc['date-upload'] || new Date().toISOString(),
+                uploaded_at: uploadDate,
                 user_id: doc.user_id,
                 user_name: userInfo.name || 'ללא שם',
                 user_email: userInfo.email || 'ללא אימייל',
                 shared_at: share.shared_at,
                 accepted_at: share.accepted_at || null,
+                category: doc.category || null,
               };
             })
             .filter((doc: SharedDocument | null) => doc !== null) as SharedDocument[];
           
+          console.log('Mapped documents:', mappedDocuments);
           setSharedDocuments(mappedDocuments);
+        } else {
+          console.log('No shared documents found');
+          setSharedDocuments([]);
         }
       } catch (err) {
         console.error('Error fetching shared documents:', err);
+        setSharedDocuments([]);
       } finally {
         setDocumentsLoading(false);
       }
@@ -320,58 +346,33 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
                 </p>
               </div>
             ) : (
-              <div className="shared-documents-list">
-                {sharedDocuments.map((doc) => {
-                  const formattedDate = new Date(doc.uploaded_at).toLocaleDateString('he-IL', {
-                    day: '2-digit',
-                    month: '2-digit',
-                    year: 'numeric'
-                  });
-                  
-                  const fileExt = doc.file_name.split('.').pop()?.toUpperCase() || 'FILE';
-                  
-                  const isAccepted = doc.accepted_at !== null;
-                  const isAccepting = acceptingDocuments.has(doc.id);
-                  
-                  return (
-                    <div key={doc.id} className="shared-document-item">
-                      <div className="shared-document-header">
-                        <span className="document-icon-small">📄</span>
-                        <div className="shared-document-info">
-                          <div className="shared-document-name">{doc.file_name}</div>
-                          <div className="shared-document-patient">
-                            מטופל: {doc.user_name} ({doc.user_email})
-                          </div>
-                        </div>
-                      </div>
-                      <div className="shared-document-details">
-                        <span className="file-type-badge">{fileExt}</span>
-                        <span className="shared-document-date">{formattedDate}</span>
-                        {!isAccepted ? (
-                          <button
-                            className="accept-document-btn"
-                            onClick={() => handleAcceptDocument(doc.id, doc.document_id)}
-                            disabled={isAccepting}
-                            title="אשר מסמך"
-                          >
-                            {isAccepting ? 'מאשר...' : '✓ אשר'}
-                          </button>
-                        ) : (
-                          <span className="accepted-badge" title={`אושר ב-${new Date(doc.accepted_at).toLocaleDateString('he-IL')}`}>
-                            ✓ אושר
-                          </span>
-                        )}
-                        {doc.file_path ? (
-                          <DocumentDownloadButton filePath={doc.file_path} />
-                        ) : (
-                          <span className="shared-document-download disabled" title="קובץ לא זמין">
-                            ⬇️
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
+              <div className="shared-documents-table-container">
+                <table className="shared-documents-table">
+                  <thead>
+                    <tr>
+                      <th>שם מטופל</th>
+                      <th>סוג מסמך</th>
+                      <th>תאריך</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sharedDocuments.map((doc) => {
+                      const formattedDate = new Date(doc.uploaded_at).toLocaleDateString('he-IL', {
+                        day: '2-digit',
+                        month: '2-digit',
+                        year: 'numeric'
+                      });
+                      
+                      return (
+                        <tr key={doc.id}>
+                          <td>{doc.user_name}</td>
+                          <td>{doc.category || 'ללא סוג'}</td>
+                          <td>{formattedDate}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>
