@@ -88,7 +88,6 @@ interface SharedDocument {
   user_email: string;
   shared_at: string;
   accepted_at: string | null;
-  category: string | null;
 }
 
 export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
@@ -146,7 +145,7 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
           // Fetch documents separately to avoid relationship issues
           const { data: documentsData, error: documentsError } = await supabase
             .from('documents')
-            .select('id, name, file_name, file_path, file_type, type, uploaded_at, "date-upload", category, user_id')
+            .select('id, name, file_name, file_path, file_type, type, uploaded_at, "date-upload", user_id')
             .in('id', documentIds);
           
           if (documentsError) {
@@ -217,7 +216,6 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
                 user_email: userInfo.email || 'ללא אימייל',
                 shared_at: share.shared_at,
                 accepted_at: share.accepted_at || null,
-                category: doc.category || null,
               };
             })
             .filter((doc: SharedDocument | null) => doc !== null) as SharedDocument[];
@@ -462,7 +460,6 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
                   <thead>
                     <tr>
                       <th>שם מטופל</th>
-                      <th>סוג מסמך</th>
                       <th>תאריך</th>
                     </tr>
                   </thead>
@@ -477,7 +474,6 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
                       return (
                         <tr key={doc.id}>
                           <td>{doc.user_name}</td>
-                          <td>{doc.category || 'ללא סוג'}</td>
                           <td>{formattedDate}</td>
                         </tr>
                       );

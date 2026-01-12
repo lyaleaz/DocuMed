@@ -187,33 +187,17 @@ export default function UploadPage({ user, selectedClinicId, onBack, onUploadSuc
       console.log('Saving document to database with analysis results...');
       console.log('Document data:', {
         date: documentDateToSave,
-        fileType: fileTypeToSave,
-        category: documentCategoryToSave,
-        summaryLength: summaryText.length
+        fileType: fileTypeToSave
       });
 
-      // Try to insert with both old and new schema columns
+      // Insert data using only columns that exist in the database
+      // Schema: id, name, date-upload, type, user_id
       const insertData: any = {
         user_id: user.id,
-        clinic_id: selectedClinic.id,
-        file_name: selectedFile.name,
-        file_path: filePath,
-        file_size: selectedFile.size,
-        file_type: fileTypeToSave,
+        name: `${selectedFile.name}|${filePath}`, // Store filename and path in name column
+        'date-upload': documentDateToSave, // Date extracted from document content
+        type: fileTypeToSave, // File type (e.g., "application/pdf", "image/png")
       };
-
-      // Add analysis results (try both old and new column names)
-      // Old schema: name, date-upload, type, summary, category
-      // New schema: file_name, uploaded_at, file_type, summary (if exists)
-      // date-upload = date extracted from document content (not upload date)
-      insertData['date-upload'] = documentDateToSave;
-      insertData.type = fileTypeToSave; // File type (e.g., "pdf", "png", "application/pdf")
-      insertData.category = documentCategoryToSave; // Document category from analysis (e.g., "Lab test / Blood test")
-      insertData.summary = summaryText || null;
-      
-      // Also try name field (old schema)
-      const nameWithPath = `${selectedFile.name}|${filePath}`;
-      insertData.name = nameWithPath;
 
       const { error: dbError } = await supabase
         .from('documents')

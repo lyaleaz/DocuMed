@@ -579,9 +579,7 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
         user_id: user.id, // Link document to user
         name: nameWithPath, // Store filename and path (old schema)
         type: fileTypeToSave, // File type (e.g., "pdf", "png", "application/pdf")
-        category: documentCategoryToSave, // Document category from NLP analysis (e.g., "Lab test / Blood test")
         'date-upload': documentDateToSave, // Date extracted from document content (not upload date)
-        summary: fullSummary || null, // Summary from NLP analysis + user notes
         // Also include new schema fields
         file_name: selectedFile.name,
         file_path: filePath,
