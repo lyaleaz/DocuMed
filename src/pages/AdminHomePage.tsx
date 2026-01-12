@@ -119,25 +119,14 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
         console.log('Fetching documents for clinic ID:', clinicId);
         
         // Fetch documents shared with this clinic
+        // Use explicit join instead of relationship syntax to avoid schema cache issues
         const { data: sharesData, error: sharesError } = await supabase
           .from('document_clinics')
           .select(`
             id,
             document_id,
             shared_at,
-            accepted_at,
-            documents:document_id (
-              id,
-              name,
-              file_name,
-              file_path,
-              file_type,
-              type,
-              uploaded_at,
-              "date-upload",
-              category,
-              user_id
-            )
+            accepted_at
           `)
           .eq('clinic_id', clinicId)
           .order('shared_at', { ascending: false });
@@ -151,8 +140,31 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
         console.log('Raw shares data:', sharesData);
 
         if (sharesData && sharesData.length > 0) {
+          // Get document IDs from shares
+          const documentIds = sharesData.map((share: any) => share.document_id).filter(Boolean);
+          
+          // Fetch documents separately to avoid relationship issues
+          const { data: documentsData, error: documentsError } = await supabase
+            .from('documents')
+            .select('id, name, file_name, file_path, file_type, type, uploaded_at, "date-upload", category, user_id')
+            .in('id', documentIds);
+          
+          if (documentsError) {
+            console.error('Error fetching documents:', documentsError);
+            setSharedDocuments([]);
+            return;
+          }
+          
+          // Create a map of document_id -> document
+          const documentsMap = new Map();
+          if (documentsData) {
+            documentsData.forEach((doc: any) => {
+              documentsMap.set(doc.id, doc);
+            });
+          }
+          
           // Fetch user information for all documents
-          const userIds = [...new Set(sharesData.map((share: any) => share.documents?.user_id).filter(Boolean))];
+          const userIds = [...new Set(documentsData?.map((doc: any) => doc.user_id).filter(Boolean) || [])];
           console.log('User IDs to fetch:', userIds);
           
           let usersMap = new Map();
@@ -172,9 +184,9 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
           
           const mappedDocuments: SharedDocument[] = sharesData
             .map((share: any) => {
-              const doc = share.documents;
+              const doc = documentsMap.get(share.document_id);
               if (!doc) {
-                console.warn('Share without document:', share);
+                console.warn('Document not found for share:', share);
                 return null;
               }
               
@@ -231,26 +243,125 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
     const fetchUsers = async () => {
       try {
         setLoading(true);
-        const { data, error: fetchError } = await supabase
-          .from('users')
-          .select('id, name, email, phon')
-          .order('name', { ascending: true });
+        setError(null);
+        
+        // Step 1: Get clinic ID by matching the clinic user's email with clinic.email
+        let clinicId: number | null = null;
+        try {
+          const { data: clinicData, error: clinicError } = await supabase
+            .from('clinic')
+            .select('id')
+            .eq('email', user.email)
+            .single();
 
-        if (fetchError) {
-          throw fetchError;
+          if (clinicError) {
+            console.error('❌ [DEBUG] Error fetching clinic:', clinicError);
+            setError('שגיאה במציאת המרפאה. אנא ודאו שאתם מחוברים כמרפאה.');
+            setLoading(false);
+            return;
+          }
+
+          if (clinicData) {
+            clinicId = clinicData.id;
+            console.log('✅ [DEBUG] Found clinic ID:', clinicId, 'for email:', user.email);
+          } else {
+            console.error('❌ [DEBUG] No clinic found for email:', user.email);
+            setError('לא נמצאה מרפאה עבור המשתמש הנוכחי.');
+            setLoading(false);
+            return;
+          }
+        } catch (err: any) {
+          console.error('❌ [DEBUG] Error in clinic lookup:', err);
+          setError('שגיאה במציאת המרפאה.');
+          setLoading(false);
+          return;
         }
 
-        if (data) {
-          const mappedPatients: Patient[] = data.map(user => ({
+        if (!clinicId) {
+          setError('לא נמצאה מרפאה עבור המשתמש הנוכחי.');
+          setLoading(false);
+          return;
+        }
+
+        // Step 2: Try RPC function first (handles UUID/INTEGER mismatch server-side)
+        let usersData: any[] | null = null;
+        
+        try {
+          const { data: rpcData, error: rpcError } = await supabase
+            .rpc('get_clinic_patients', { clinic_id_param: clinicId });
+          
+          console.log('🔍 [DEBUG] RPC function result:', { 
+            data: rpcData, 
+            error: rpcError,
+            count: rpcData?.length || 0,
+            clinicId: clinicId
+          });
+          
+          if (rpcError) {
+            // Check if it's a "function does not exist" error (more specific check)
+            const errorMsg = rpcError.message.toLowerCase();
+            const isFunctionNotFound = 
+              errorMsg.includes('function') && errorMsg.includes('does not exist') ||
+              errorMsg.includes('function') && errorMsg.includes('not found') ||
+              rpcError.code === '42883' ||
+              rpcError.code === 'P0001';
+            
+            if (isFunctionNotFound) {
+              console.error('❌ [DEBUG] RPC function not found:', rpcError);
+              setError('הפונקציה get_clinic_patients לא זמינה. אנא הרצו את CREATE_GET_CLINIC_PATIENTS_FUNCTION.sql ב-SQL Editor של Supabase.');
+              setPatients([]);
+              setLoading(false);
+              return;
+            } else {
+              // Other errors (permissions, etc.) - function exists but has issues
+              console.error('❌ [DEBUG] RPC function error (function exists but error occurred):', rpcError);
+              setError(`שגיאה בקריאה לפונקציה: ${rpcError.message}. אנא בדקו את הרשאות הפונקציה.`);
+              setPatients([]);
+              setLoading(false);
+              return;
+            }
+          } else {
+            // Function exists and was called successfully (even if no data)
+            usersData = Array.isArray(rpcData) ? rpcData : [];
+            console.log('✅ [DEBUG] RPC function succeeded, found', usersData.length, 'patients');
+          }
+        } catch (rpcErr: any) {
+          // Catch any unexpected exceptions
+          console.error('❌ [DEBUG] RPC function exception:', rpcErr);
+          const errorMsg = rpcErr?.message?.toLowerCase() || '';
+          
+          // Check if it's a function not found exception
+          if (errorMsg.includes('function') && (errorMsg.includes('does not exist') || errorMsg.includes('not found'))) {
+            setError('הפונקציה get_clinic_patients לא זמינה. אנא הרצו את CREATE_GET_CLINIC_PATIENTS_FUNCTION.sql ב-SQL Editor של Supabase.');
+          } else {
+            setError(`שגיאה בלתי צפויה: ${rpcErr?.message || 'Unknown error'}`);
+          }
+          setPatients([]);
+          setLoading(false);
+          return;
+        }
+
+        // If we got here, usersData should be set (even if empty array)
+        if (usersData === null) {
+          usersData = [];
+        }
+
+        // Map and set patients
+        if (usersData && usersData.length > 0) {
+          const mappedPatients: Patient[] = usersData.map((user: any) => ({
             id: user.id.toString(),
             name: user.name || 'ללא שם',
             phone: user.phon || 'ללא טלפון',
             email: user.email || 'ללא אימייל'
           }));
+          console.log('✅ [DEBUG] Final mapped patients:', mappedPatients.length);
           setPatients(mappedPatients);
+        } else {
+          console.log('⚠️ [DEBUG] No users data found');
+          setPatients([]);
         }
       } catch (err: any) {
-        console.error('Error fetching users:', err);
+        console.error('❌ [DEBUG] Error fetching users:', err);
         setError(err.message || 'שגיאה בטעינת המשתמשים');
       } finally {
         setLoading(false);
@@ -258,7 +369,7 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
     };
 
     fetchUsers();
-  }, []);
+  }, [user.id, user.email]);
 
   const filteredPatients = patients.filter(patient => 
     patient.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
