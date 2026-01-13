@@ -87,11 +87,14 @@ interface SharedDocument {
   user_name: string;
   user_email: string;
   accepted_at: string | null;
+  category: string | null;
+  summary: string | null;
 }
 
 export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
   const [selectedPatient, setSelectedPatient] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [documentSearchQuery, setDocumentSearchQuery] = useState('');
   const [patients, setPatients] = useState<Patient[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -163,7 +166,9 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
           .select(`
             id,
             document_id,
-            accepted_at
+            accepted_at,
+            category,
+            summary
           `)
           .eq('clinic_id', clinicId);
 
@@ -207,8 +212,9 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
           }
 
           // Step 3: Fetch document details for all shared document IDs
-          // Only select columns that exist in the documents table schema
-          const selectColumns = 'id, file_name, file_path, file_type, uploaded_at, user_id';
+          // Use the actual column names from the documents table schema
+          // Schema: id, name, date-upload, type, user_id, summary, category
+          const selectColumns = 'id, name, "date-upload", type, user_id';
           console.log('🔍 Fetching documents with query:');
           console.log('  Table: documents');
           console.log('  Select:', selectColumns);
@@ -269,32 +275,45 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
                 return null;
               }
 
-              // Get file name and path from document
-              // file_name is the primary field, file_path is the storage path
-              const fileName = doc.file_name || 'Unknown';
-              const filePath = doc.file_path || '';
+              // Parse the name field which contains "filename|storage_path" format
+              // Example: "Image20260111150332.jpg|b1dc7f09-e8d5-468b-af05-f8f30c0639fd"
+              const nameParts = (doc.name || 'Unknown').split('|');
+              const fileName = nameParts[0] || 'Unknown';
+              const filePath = nameParts[1] || `documents/${doc.id}`; // Fallback path if not in name
 
-              // Get date from uploaded_at
-              let dateValue = doc.uploaded_at;
-              if (dateValue && typeof dateValue === 'string' && !dateValue.includes('T')) {
-                // If it's just a date string (YYYY-MM-DD), convert to ISO
-                dateValue = dateValue + 'T00:00:00Z';
+              // Get date from date-upload column
+              let dateValue = doc['date-upload'];
+              if (dateValue) {
+                // Convert date to ISO string format
+                if (typeof dateValue === 'string' && !dateValue.includes('T')) {
+                  // If it's just a date string (YYYY-MM-DD), convert to ISO
+                  dateValue = dateValue + 'T00:00:00Z';
+                } else if (dateValue instanceof Date) {
+                  dateValue = dateValue.toISOString();
+                }
               }
               const uploadDate = dateValue || new Date().toISOString();
 
-              const userInfo = usersMap.get(doc.user_id) || {};
+              // Get file type from type column
+              const fileType = doc.type || 'unknown';
+
+              // Get user info - handle both UUID and integer user_id
+              const userId = doc.user_id;
+              const userInfo = usersMap.get(userId) || {};
 
               return {
                 id: share.id,
                 document_id: doc.id,
                 file_name: fileName,
                 file_path: filePath,
-                file_type: doc.file_type || 'unknown',
+                file_type: fileType,
                 uploaded_at: uploadDate,
-                user_id: doc.user_id,
+                user_id: userId,
                 user_name: userInfo.name || 'ללא שם',
                 user_email: userInfo.email || 'ללא אימייל',
                 accepted_at: share.accepted_at || null,
+                category: share.category || null,
+                summary: share.summary || null,
               };
             })
             .filter((doc: SharedDocument | null) => doc !== null) as SharedDocument[];
@@ -469,6 +488,112 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
     patient.email.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
+  // Filter documents by category or date
+  const filteredDocuments = sharedDocuments.filter(doc => {
+    if (!documentSearchQuery.trim()) {
+      return true; // Show all if search is empty
+    }
+
+    const searchQuery = documentSearchQuery.trim();
+    const searchLower = searchQuery.toLowerCase();
+    
+    // Search by category
+    if (doc.category && doc.category.toLowerCase().includes(searchLower)) {
+      return true;
+    }
+    
+    // Search by date - try multiple formats
+    try {
+      if (!doc.uploaded_at) {
+        return false;
+      }
+      
+      const dateObj = new Date(doc.uploaded_at);
+      if (isNaN(dateObj.getTime())) {
+        return false; // Invalid date
+      }
+      
+      const year = dateObj.getFullYear().toString();
+      const month = (dateObj.getMonth() + 1).toString().padStart(2, '0');
+      const day = dateObj.getDate().toString().padStart(2, '0');
+      const monthNoZero = (dateObj.getMonth() + 1).toString();
+      const dayNoZero = dateObj.getDate().toString();
+      
+      // Get the formatted date as displayed in the table
+      const formattedDate = new Date(doc.uploaded_at).toLocaleDateString('he-IL', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric'
+      });
+      
+      // Normalize search query - replace common separators
+      const normalizedSearch = searchQuery.replace(/[-\s]/g, '/');
+      
+      // Create all possible date format strings
+      const dateFormats = [
+        formattedDate, // As displayed in table (e.g., "13/01/2024")
+        `${day}/${month}/${year}`, // DD/MM/YYYY
+        `${day}-${month}-${year}`, // DD-MM-YYYY
+        `${year}-${month}-${day}`, // YYYY-MM-DD
+        `${year}/${month}/${day}`, // YYYY/MM/DD
+        `${dayNoZero}/${monthNoZero}/${year}`, // D/M/YYYY
+        `${dayNoZero}-${monthNoZero}-${year}`, // D-M-YYYY
+        year, // Just year
+        month, // Just month (with zero)
+        monthNoZero, // Just month (without zero)
+        day, // Just day (with zero)
+        dayNoZero, // Just day (without zero)
+        `${day}/${month}`, // DD/MM
+        `${dayNoZero}/${monthNoZero}`, // D/M
+        `${month}/${year}`, // MM/YYYY
+        `${monthNoZero}/${year}`, // M/YYYY
+      ];
+      
+      // Check if search query matches any date format (try both original and normalized)
+      for (const dateFormat of dateFormats) {
+        // Direct match
+        if (dateFormat.includes(searchQuery)) {
+          return true;
+        }
+        // Normalized match
+        if (normalizedSearch !== searchQuery && dateFormat.includes(normalizedSearch)) {
+          return true;
+        }
+        // Also try with normalized date format
+        const normalizedDateFormat = dateFormat.replace(/[-\s]/g, '/');
+        if (normalizedDateFormat.includes(searchQuery)) {
+          return true;
+        }
+        if (normalizedSearch !== searchQuery && normalizedDateFormat.includes(normalizedSearch)) {
+          return true;
+        }
+      }
+      
+      // Also check if search query is purely numeric and matches date components
+      if (/^\d+$/.test(searchQuery)) {
+        // If it's just numbers, check if it matches year, month, or day
+        if (year === searchQuery || 
+            month === searchQuery || 
+            day === searchQuery ||
+            monthNoZero === searchQuery ||
+            dayNoZero === searchQuery) {
+          return true;
+        }
+        // Check if it's part of a date component (e.g., "202" matches "2024")
+        if (year.includes(searchQuery) || 
+            month.includes(searchQuery) || 
+            day.includes(searchQuery)) {
+          return true;
+        }
+      }
+      
+    } catch (e) {
+      console.error('Error parsing date:', e, doc);
+    }
+    
+    return false;
+  });
+
   const handlePatientSelect = (patientId: string) => {
     setSelectedPatient(patientId);
   };
@@ -549,32 +674,84 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
                 </p>
               </div>
             ) : (
-              <div className="shared-documents-table-container">
+              <>
+                <div className="document-search-section">
+                  <div className="search-input-wrapper">
+                    <span className="search-icon">🔍</span>
+                    <input
+                      type="text"
+                      className="document-search-input"
+                      placeholder="חיפוש לפי קטגוריה או תאריך..."
+                      value={documentSearchQuery}
+                      onChange={(e) => setDocumentSearchQuery(e.target.value)}
+                    />
+                    {documentSearchQuery && (
+                      <button
+                        className="clear-search-btn"
+                        onClick={() => setDocumentSearchQuery('')}
+                        title="נקה חיפוש"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+                  {documentSearchQuery && (
+                    <div className="search-results-count">
+                      נמצאו {filteredDocuments.length} מסמכים
+                    </div>
+                  )}
+                </div>
+                <div className="shared-documents-table-container">
                 <table className="shared-documents-table">
                   <thead>
                     <tr>
                       <th>שם מטופל</th>
+                      <th>שם המסמך</th>
+                      <th>סוג</th>
                       <th>תאריך</th>
+                      <th>קטגוריה</th>
+                      <th>סיכום</th>
+                      <th>הורדה</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {sharedDocuments.map((doc) => {
+                    {filteredDocuments.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} style={{ textAlign: 'center', padding: '40px' }}>
+                          <p className="empty-state">לא נמצאו מסמכים התואמים לחיפוש</p>
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredDocuments.map((doc) => {
                       const formattedDate = new Date(doc.uploaded_at).toLocaleDateString('he-IL', {
                         day: '2-digit',
                         month: '2-digit',
                         year: 'numeric'
                       });
                       
+                      // Format file type for display (remove "application/" or "image/" prefix if present)
+                      const displayType = doc.file_type
+                        ? doc.file_type.replace(/^(application|image)\//, '').toUpperCase()
+                        : 'לא ידוע';
+                      
                       return (
                         <tr key={doc.id}>
                           <td>{doc.user_name}</td>
+                          <td>{doc.file_name}</td>
+                          <td>{displayType}</td>
                           <td>{formattedDate}</td>
+                          <td>{doc.category || '-'}</td>
+                          <td>{doc.summary || '-'}</td>
+                          <td>
+                            <DocumentDownloadButton filePath={doc.file_path} />
+                          </td>
                         </tr>
                       );
-                    })}
+                    }))}
                   </tbody>
                 </table>
               </div>
+              </>
             )}
           </div>
         </div>
