@@ -3,11 +3,22 @@
 declare module 'tesseract.js' {
   export interface RecognizeOptions {
     logger?: (m: any) => void;
+    tessedit_pageseg_mode?: number; // PSM mode (1-13)
+    tessedit_char_whitelist?: string;
+    preserve_interword_spaces?: string; // '1' to preserve spaces
+    [key: string]: any; // Allow additional Tesseract options
   }
   
   export interface RecognizeResult {
     data: {
       text: string;
+      words?: Array<{
+        text: string;
+        bbox: { x0: number; y0: number; x1: number; y1: number };
+      }>;
+      paragraphs?: Array<{
+        text: string;
+      }>;
     };
   }
   

@@ -7,6 +7,66 @@ export interface DocumentAnalysis {
   document_date: string; // "YYYY-MM-DD" or "Not found"
   document_type: string;
   summary: string;
+  structured_data?: StructuredMedicalData; // Optional structured extraction
+}
+
+export interface StructuredMedicalData {
+  // Patient details
+  patient_name?: string | null;
+  patient_id?: string | null;
+  date_of_birth?: string | null; // "YYYY-MM-DD" or null
+  gender?: string | null; // "ז" (male), "נ" (female), or null
+  locality?: string | null;
+  street?: string | null;
+  house_number?: string | null;
+  phone?: string | null;
+  additional_phone?: string | null;
+  
+  // Physical measurements
+  height?: string | null; // e.g., "184 cm"
+  weight?: string | null; // e.g., "122 kg"
+  bmi?: string | null; // e.g., "36.03"
+  blood_pressure?: string | null; // e.g., "133/91"
+  smoking_status?: string | null;
+  age?: string | null;
+  
+  // Current diagnoses
+  diagnoses?: Array<{
+    problem?: string | null;
+    description?: string | null;
+    discovery_date?: string | null; // "YYYY-MM-DD" or null
+  }> | null;
+  
+  // Drug sensitivities
+  sensitivities?: Array<{
+    substance?: string | null;
+    severity?: string | null;
+    reported_by?: string | null;
+    reaction?: string | null;
+  }> | null;
+  
+  // Medications
+  medications?: Array<{
+    name?: string | null;
+    quantity?: string | null;
+    administration?: string | null;
+    frequency?: string | null;
+    times?: string | null;
+  }> | null;
+  
+  // Doctor/Clinic information
+  doctor_name?: string | null;
+  doctor_license_number?: string | null;
+  doctor_field?: string | null;
+  clinic_name?: string | null;
+  clinic_address?: string | null;
+  clinic_phone?: string | null;
+  clinic_fax?: string | null;
+  clinic_district?: string | null;
+  
+  // Document metadata
+  document_date?: string | null; // "YYYY-MM-DD" or null
+  healthcare_provider?: string | null; // e.g., "Clalit"
 }
 
 const ANALYSIS_PROMPT = `You are an AI assistant for medical document processing using NLP techniques (non-diagnostic).
@@ -72,48 +132,51 @@ export async function extractTextFromFile(file: File): Promise<string> {
     }
   }
 
-  // PDF files - extract text using pdf.js, then OCR if needed
+  // PDF files - convert to 300 DPI images first, then OCR only (no text extraction)
   if (fileType === 'application/pdf' || fileName.endsWith('.pdf')) {
     try {
       console.log('=== PDF FILE DETECTED ===');
       console.log(`File: ${file.name}, Type: ${fileType}, Size: ${file.size} bytes`);
-      console.log('Starting PDF processing (text extraction + OCR)...');
+      console.log('Starting PDF processing: Converting to 300 DPI images, then OCR only...');
       
       // Dynamically import pdf.js
       const pdfjsLib = await import('pdfjs-dist');
       
-      // Set worker source - use CDN for better compatibility with Vite
+      // Set worker source - use the worker from the installed package
+      // For Vite, we need to use a URL that works in the browser
       if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
         const version = pdfjsLib.version || '4.0.379';
-        // Use CDN worker - more reliable than trying to bundle it
-        pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${version}/pdf.worker.min.js`;
+        
+        // Try multiple CDN options in order of preference
+        const workerUrls = [
+          // jsdelivr CDN (most reliable)
+          `https://cdn.jsdelivr.net/npm/pdfjs-dist@${version}/build/pdf.worker.min.mjs`,
+          // unpkg CDN (fallback)
+          `https://unpkg.com/pdfjs-dist@${version}/build/pdf.worker.min.mjs`,
+          // Legacy format for older versions
+          `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${version}/pdf.worker.min.js`,
+        ];
+        
+        // Use the first URL (jsdelivr is most reliable)
+        pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrls[0];
+        
         console.log(`Using PDF.js worker from CDN: version ${version}`);
+        console.log(`Worker URL: ${pdfjsLib.GlobalWorkerOptions.workerSrc}`);
       }
       
       console.log('PDF.js worker configured:', pdfjsLib.GlobalWorkerOptions.workerSrc);
-      
-      // Verify worker is accessible (optional check)
-      try {
-        const workerResponse = await fetch(pdfjsLib.GlobalWorkerOptions.workerSrc, { method: 'HEAD' });
-        if (!workerResponse.ok) {
-          console.warn('PDF.js worker may not be accessible, but continuing anyway');
-        }
-      } catch (workerError) {
-        console.warn('Could not verify PDF.js worker accessibility:', workerError);
-        // Continue anyway - the worker might still work
-      }
       
       // Read file as array buffer
       const arrayBuffer = await file.arrayBuffer();
       console.log(`PDF file size: ${arrayBuffer.byteLength} bytes`);
       
-      // Load PDF document with better options for text extraction
+      // Load PDF document
       const loadingTask = pdfjsLib.getDocument({ 
         data: arrayBuffer,
         verbosity: 0, // Reduce console output
         useSystemFonts: true, // Better font handling
         standardFontDataUrl: undefined, // Disable standard font data for faster loading
-        disableFontFace: false, // Allow font loading for better text extraction
+        disableFontFace: false, // Allow font loading
         disableAutoFetch: false, // Allow auto-fetching resources
         disableStream: false // Allow streaming
       });
@@ -132,216 +195,153 @@ export async function extractTextFromFile(file: File): Promise<string> {
         return `Document: ${file.name} (empty PDF)`;
       }
       
-      // Helper function to check if text is meaningful (not just metadata)
-      const isMeaningfulText = (text: string): boolean => {
-        if (!text || text.trim().length < 50) return false;
-        // Check if text contains actual words (not just numbers/symbols)
-        const wordCount = text.split(/\s+/).filter(word => word.length > 2).length;
-        return wordCount >= 10; // At least 10 meaningful words
-      };
+      // Import Tesseract for OCR
+      console.log('Importing Tesseract.js for OCR...');
+      const TesseractModule = await import('tesseract.js') as any;
+      // Tesseract.js v5 uses createWorker as a named export
+      // Handle both named export and default export patterns
+      const createWorker = TesseractModule.createWorker || 
+                          (TesseractModule.default && TesseractModule.default.createWorker) ||
+                          (typeof TesseractModule === 'function' ? TesseractModule : null);
       
-      // Step 1: Try text extraction first (for text-based PDFs)
-      let fullText = '';
-      const maxPages = Math.min(pdf.numPages, 10);
-      console.log(`Extracting text from ${maxPages} pages...`);
+      if (!createWorker || typeof createWorker !== 'function') {
+        console.error('Tesseract.js createWorker not found. Available exports:', Object.keys(TesseractModule));
+        console.error('TesseractModule type:', typeof TesseractModule);
+        throw new Error('Tesseract.js createWorker not available');
+      }
       
-      for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
+      console.log('Tesseract.js imported successfully, createWorker available');
+      
+      // Process ALL pages: Convert to 300 DPI images, then OCR
+      const totalPages = pdf.numPages;
+      console.log(`Processing ${totalPages} pages: Converting to 300 DPI images, then OCR with Hebrew RTL + layout detection...`);
+      
+      let ocrText = '';
+      
+      // Calculate scale for 300 DPI
+      // Standard PDF is 72 DPI, so for 300 DPI: scale = 300/72 ≈ 4.1667
+      const TARGET_DPI = 300;
+      const PDF_DPI = 72;
+      const scale = TARGET_DPI / PDF_DPI; // ≈ 4.1667
+      console.log(`Using scale ${scale.toFixed(4)} for ${TARGET_DPI} DPI rendering (PDF default: ${PDF_DPI} DPI)`);
+      
+      for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
         try {
-          console.log(`Processing page ${pageNum}/${maxPages}...`);
+          console.log(`[Page ${pageNum}/${totalPages}] Converting to 300 DPI image...`);
+          
+          // Get PDF page
           const page = await pdf.getPage(pageNum);
+          console.log(`[Page ${pageNum}] PDF page loaded`);
           
-          // Try getTextContent first (for text-based PDFs)
-          const textContent = await page.getTextContent();
+          // Get viewport with 300 DPI scale
+          const viewport = page.getViewport({ scale });
+          console.log(`[Page ${pageNum}] Viewport created at 300 DPI: ${viewport.width}x${viewport.height} pixels`);
           
-          // Extract text items and join them with proper spacing
-          let pageText = '';
+          // Create canvas element
+          const canvas = document.createElement('canvas');
+          canvas.height = viewport.height;
+          canvas.width = viewport.width;
+          console.log(`[Page ${pageNum}] Canvas created: ${canvas.width}x${canvas.height}`);
           
-          if (textContent.items && textContent.items.length > 0) {
-            // Build text with proper spacing based on item positions
-            let lastY = -1;
-            let lineText = '';
-            
-            for (const item of textContent.items) {
-              const str = typeof item === 'string' ? item : (item.str || '');
-              const transform = typeof item === 'object' && item.transform ? item.transform : null;
-              
-              if (str && str.trim().length > 0) {
-                // Check if this item is on a new line (different Y position)
-                const currentY = transform && transform.length >= 5 ? transform[5] : 0;
-                
-                if (lastY !== -1 && Math.abs(currentY - lastY) > 5) {
-                  // New line detected
-                  if (lineText.trim().length > 0) {
-                    pageText += lineText.trim() + ' ';
-                    lineText = '';
-                  }
-                }
-                
-                lineText += str + ' ';
-                lastY = currentY;
+          // Get canvas context
+          const context = canvas.getContext('2d');
+          if (!context) {
+            console.error(`[Page ${pageNum}] Could not get canvas context`);
+            continue;
+          }
+          
+          // Improve image quality for OCR
+          context.imageSmoothingEnabled = true;
+          context.imageSmoothingQuality = 'high';
+          
+          // Render PDF page to canvas at 300 DPI
+          console.log(`[Page ${pageNum}] Rendering PDF page to canvas at 300 DPI...`);
+          const renderContext = {
+            canvasContext: context,
+            viewport: viewport
+          };
+          
+          await page.render(renderContext).promise;
+          console.log(`[Page ${pageNum}] Page rendered to canvas successfully`);
+          
+          // Convert canvas to PNG data URL (maximum quality)
+          const imageDataUrl = canvas.toDataURL('image/png', 1.0);
+          console.log(`[Page ${pageNum}] Image converted to PNG (length: ${imageDataUrl.length} chars)`);
+          
+          // Verify image was created
+          if (!imageDataUrl || imageDataUrl.length < 100) {
+            console.error(`[Page ${pageNum}] Failed to create image data URL`);
+            continue;
+          }
+          
+          // Perform OCR with Hebrew RTL support, layout detection, and table detection
+          console.log(`[Page ${pageNum}] Starting Tesseract OCR with Hebrew RTL + layout/table detection...`);
+          
+          // OCR configuration for Hebrew RTL medical documents:
+          // - Language: 'heb+eng' (Hebrew first, explicitly enables RTL)
+          // - PSM 11: Sparse text - best for documents with tables and structured layouts
+          // - preserve_interword_spaces: Preserve spaces to maintain field-value pair structure
+          // - No translation or value guessing - output raw OCR results only
+          
+          // Create and configure worker for this page
+          const worker = await createWorker('heb+eng', 1, {
+            logger: (m: any) => {
+              if (m.status === 'recognizing text') {
+                console.log(`[Page ${pageNum}] OCR Progress: ${Math.round(m.progress * 100)}%`);
               }
             }
+          });
+          
+          let text = '';
+          try {
+            // Set OCR parameters for Hebrew RTL and layout detection
+            await worker.setParameters({
+              tessedit_pageseg_mode: '11', // Sparse text for tables and structured layouts
+              preserve_interword_spaces: '1', // Preserve spaces for field-value pairs
+            });
             
-            // Add remaining line text
-            if (lineText.trim().length > 0) {
-              pageText += lineText.trim();
-            }
-            
-            // Fallback: if position-based extraction didn't work, use simple join
-            if (pageText.trim().length === 0) {
-              pageText = textContent.items
-                .map((item: any) => {
-                  if (typeof item === 'string') {
-                    return item;
-                  }
-                  return item.str || '';
-                })
-                .filter((text: string) => text.trim().length > 0)
-                .join(' ');
-            }
+            // Perform OCR on the image
+            const ocrResult = await worker.recognize(imageDataUrl);
+            text = ocrResult?.data?.text || '';
+          } catch (ocrError: any) {
+            console.error(`[Page ${pageNum}] OCR error:`, ocrError);
+            throw ocrError;
+          } finally {
+            // Always terminate the worker
+            await worker.terminate();
           }
           
-          if (pageText.trim().length > 0) {
-            fullText += pageText.trim() + '\n';
-            console.log(`Page ${pageNum}: extracted ${pageText.length} characters`);
-            console.log(`Page ${pageNum} text preview:`, pageText.substring(0, 100));
+          console.log(`[Page ${pageNum}] Tesseract OCR executed successfully`);
+          
+          if (text && text.trim().length > 0) {
+            // Preserve page order and section breaks
+            ocrText += `\n--- Page ${pageNum} ---\n${text.trim()}\n`;
+            console.log(`[Page ${pageNum}] OCR extracted ${text.length} characters`);
+            console.log(`[Page ${pageNum}] OCR text preview:`, text.substring(0, 150));
           } else {
-            console.warn(`Page ${pageNum}: no text found - may be image-based`);
+            console.warn(`[Page ${pageNum}] OCR returned no text`);
           }
         } catch (pageError: any) {
-          console.error(`Error extracting text from page ${pageNum}:`, pageError);
+          console.error(`[Page ${pageNum}] Error processing page:`, pageError);
+          console.error(`[Page ${pageNum}] Error details:`, {
+            message: pageError?.message,
+            stack: pageError?.stack
+          });
           // Continue with next page
         }
       }
       
-      const extractedText = fullText.trim();
-      console.log(`PDF text extraction complete: ${extractedText.length} total characters extracted`);
-      console.log('Extracted text preview (first 200 chars):', extractedText.substring(0, 200));
+      // Return OCR results from all pages (preserve page order)
+      const ocrTextTrimmed = ocrText.trim();
+      console.log(`OCR extraction complete: ${ocrTextTrimmed.length} total characters from all ${totalPages} pages`);
+      console.log('OCR text preview (first 300 chars):', ocrTextTrimmed.substring(0, 300));
       
-      // Step 2: Run OCR if text extraction is empty or not meaningful
-      // Tesseract.js cannot process PDFs directly - we must convert pages to images first
-      const shouldRunOCR = extractedText.length === 0 || !isMeaningfulText(extractedText);
-      
-      if (shouldRunOCR) {
-        console.log('Text extraction is empty or not meaningful (< 50 chars or < 10 words)');
-        console.log('Running OCR on all PDF pages...');
-        
-        try {
-          // Import Tesseract for OCR
-          console.log('Importing Tesseract.js...');
-          const Tesseract = await import('tesseract.js');
-          console.log('Tesseract.js imported successfully');
-          
-          // Process ALL pages when text extraction failed
-          const ocrMaxPages = pdf.numPages;
-          console.log(`Processing ${ocrMaxPages} pages with OCR`);
-          
-          let ocrText = '';
-          
-          for (let pageNum = 1; pageNum <= ocrMaxPages; pageNum++) {
-            try {
-              console.log(`[Page ${pageNum}/${ocrMaxPages}] Starting OCR processing...`);
-              
-              // Get PDF page
-              console.log(`[Page ${pageNum}] Getting PDF page...`);
-              const page = await pdf.getPage(pageNum);
-              console.log(`[Page ${pageNum}] PDF page loaded`);
-              
-              // Get viewport with scale 2.0 for better OCR quality
-              const scale = 2.0;
-              console.log(`[Page ${pageNum}] Creating viewport with scale ${scale}...`);
-              const viewport = page.getViewport({ scale });
-              console.log(`[Page ${pageNum}] Viewport created: ${viewport.width}x${viewport.height}`);
-              
-              // Create canvas element
-              console.log(`[Page ${pageNum}] Creating canvas element...`);
-              const canvas = document.createElement('canvas');
-              canvas.height = viewport.height;
-              canvas.width = viewport.width;
-              console.log(`[Page ${pageNum}] Canvas created: ${canvas.width}x${canvas.height}`);
-              
-              // Get canvas context
-              const context = canvas.getContext('2d');
-              if (!context) {
-                console.error(`[Page ${pageNum}] Could not get canvas context`);
-                continue;
-              }
-              console.log(`[Page ${pageNum}] Canvas context obtained`);
-              
-              // Render PDF page to canvas
-              console.log(`[Page ${pageNum}] Rendering PDF page to canvas...`);
-              const renderContext = {
-                canvasContext: context,
-                viewport: viewport
-              };
-              
-              await page.render(renderContext).promise;
-              console.log(`[Page ${pageNum}] Page rendered to canvas successfully`);
-              
-              // Convert canvas to PNG data URL
-              console.log(`[Page ${pageNum}] Converting canvas to PNG data URL...`);
-              const imageDataUrl = canvas.toDataURL('image/png');
-              console.log(`[Page ${pageNum}] Data URL created (length: ${imageDataUrl.length} chars)`);
-              console.log(`[Page ${pageNum}] Data URL preview: ${imageDataUrl.substring(0, 50)}...`);
-              
-              // Perform OCR on the data URL string
-              console.log(`[Page ${pageNum}] Starting Tesseract OCR recognition...`);
-              console.log(`[Page ${pageNum}] Passing data URL string to Tesseract.recognize()`);
-              const { data: { text } } = await Tesseract.recognize(imageDataUrl, 'eng+heb', {
-                logger: (m: any) => {
-                  if (m.status === 'recognizing text') {
-                    console.log(`[Page ${pageNum}] OCR Progress: ${Math.round(m.progress * 100)}%`);
-                  }
-                }
-              });
-              console.log(`[Page ${pageNum}] Tesseract OCR executed successfully`);
-              
-              if (text && text.trim().length > 0) {
-                ocrText += text.trim() + '\n';
-                console.log(`[Page ${pageNum}] OCR extracted ${text.length} characters`);
-                console.log(`[Page ${pageNum}] OCR text preview:`, text.substring(0, 100));
-              } else {
-                console.warn(`[Page ${pageNum}] OCR returned no text`);
-              }
-            } catch (pageError: any) {
-              console.error(`[Page ${pageNum}] Error processing page for OCR:`, pageError);
-              console.error(`[Page ${pageNum}] Error details:`, {
-                message: pageError?.message,
-                stack: pageError?.stack
-              });
-              // Continue with next page
-            }
-          }
-          
-          // Concatenate OCR results from all pages
-          const ocrTextTrimmed = ocrText.trim();
-          console.log(`OCR extraction complete: ${ocrTextTrimmed.length} total characters from all ${ocrMaxPages} pages`);
-          console.log('OCR text preview (first 200 chars):', ocrTextTrimmed.substring(0, 200));
-          
-          if (ocrTextTrimmed.length > 0) {
-            console.log('Using OCR result (text extraction was empty or not meaningful)');
-            return ocrTextTrimmed;
-          } else {
-            console.warn('OCR found no text from any page');
-            return '';
-          }
-        } catch (ocrError: any) {
-          console.error('Error performing OCR on PDF:', ocrError);
-          console.error('OCR error details:', {
-            message: ocrError?.message,
-            stack: ocrError?.stack
-          });
-          // Return extracted text if available, otherwise empty
-          if (extractedText.length > 0) {
-            console.log('Falling back to text extraction result due to OCR error');
-            return extractedText;
-          }
-          return '';
-        }
+      if (ocrTextTrimmed.length > 0) {
+        console.log('Using OCR-only result for Hebrew RTL medical document extraction (no text extraction performed)');
+        return ocrTextTrimmed;
       } else {
-        // Text extraction was successful and meaningful, no need for OCR
-        console.log('Text extraction was successful and meaningful, skipping OCR');
-        return extractedText;
+        console.warn('OCR found no text from any page');
+        return '';
       }
     } catch (error: any) {
       console.error('Error extracting PDF text with PDF.js:', error);
@@ -351,131 +351,13 @@ export async function extractTextFromFile(file: File): Promise<string> {
         name: error?.name
       });
       
-      // Try OCR as fallback if PDF.js fails
-      // Convert PDF pages to images first, then run OCR
-      console.log('PDF.js failed, attempting OCR fallback (converting pages to images)...');
-      try {
-        console.log('Importing pdf.js for fallback...');
-        const pdfjsLib = await import('pdfjs-dist');
-        console.log('Reading file as array buffer...');
-        const arrayBuffer = await file.arrayBuffer();
-        
-        // Set worker source if not already set
-        if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
-          const version = pdfjsLib.version || '4.0.379';
-          pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${version}/pdf.worker.min.js`;
-          console.log(`PDF.js worker configured for fallback: version ${version}`);
-        }
-        
-        // Try to load PDF again for OCR
-        console.log('Loading PDF document for OCR fallback...');
-        const loadingTask = pdfjsLib.getDocument({ 
-          data: arrayBuffer,
-          verbosity: 0
-        });
-        const pdf = await loadingTask.promise;
-        console.log(`PDF loaded for fallback: ${pdf.numPages} pages`);
-        
-        if (pdf.numPages > 0) {
-          console.log('Importing Tesseract.js for fallback OCR...');
-          const Tesseract = await import('tesseract.js');
-          console.log('Tesseract.js imported for fallback');
-          
-          // Process ALL pages in fallback
-          const ocrMaxPages = pdf.numPages;
-          console.log(`Processing all ${ocrMaxPages} pages with OCR fallback`);
-          let ocrText = '';
-          
-          for (let pageNum = 1; pageNum <= ocrMaxPages; pageNum++) {
-            try {
-              console.log(`[Fallback Page ${pageNum}/${ocrMaxPages}] Starting OCR processing...`);
-              
-              console.log(`[Fallback Page ${pageNum}] Getting PDF page...`);
-              const page = await pdf.getPage(pageNum);
-              console.log(`[Fallback Page ${pageNum}] PDF page loaded`);
-              
-              // Get viewport with scale 2.0
-              const scale = 2.0;
-              console.log(`[Fallback Page ${pageNum}] Creating viewport with scale ${scale}...`);
-              const viewport = page.getViewport({ scale });
-              console.log(`[Fallback Page ${pageNum}] Viewport created: ${viewport.width}x${viewport.height}`);
-              
-              // Create canvas element
-              console.log(`[Fallback Page ${pageNum}] Creating canvas element...`);
-              const canvas = document.createElement('canvas');
-              canvas.height = viewport.height;
-              canvas.width = viewport.width;
-              console.log(`[Fallback Page ${pageNum}] Canvas created: ${canvas.width}x${canvas.height}`);
-              
-              const context = canvas.getContext('2d');
-              if (!context) {
-                console.error(`[Fallback Page ${pageNum}] Could not get canvas context`);
-                continue;
-              }
-              console.log(`[Fallback Page ${pageNum}] Canvas context obtained`);
-              
-              // Render PDF page to canvas
-              console.log(`[Fallback Page ${pageNum}] Rendering PDF page to canvas...`);
-              await page.render({
-                canvasContext: context,
-                viewport: viewport
-              }).promise;
-              console.log(`[Fallback Page ${pageNum}] Page rendered to canvas successfully`);
-              
-              // Convert canvas to PNG data URL
-              console.log(`[Fallback Page ${pageNum}] Converting canvas to PNG data URL...`);
-              const imageDataUrl = canvas.toDataURL('image/png');
-              console.log(`[Fallback Page ${pageNum}] Data URL created (length: ${imageDataUrl.length} chars)`);
-              
-              // Perform OCR on the data URL string
-              console.log(`[Fallback Page ${pageNum}] Starting Tesseract OCR recognition...`);
-              console.log(`[Fallback Page ${pageNum}] Passing data URL string to Tesseract.recognize()`);
-              const { data: { text } } = await Tesseract.recognize(imageDataUrl, 'eng+heb', {
-                logger: (m: any) => {
-                  if (m.status === 'recognizing text') {
-                    console.log(`[Fallback Page ${pageNum}] OCR Progress: ${Math.round(m.progress * 100)}%`);
-                  }
-                }
-              });
-              console.log(`[Fallback Page ${pageNum}] Tesseract OCR executed successfully`);
-              
-              if (text && text.trim().length > 0) {
-                ocrText += text.trim() + '\n';
-                console.log(`[Fallback Page ${pageNum}] OCR extracted ${text.length} characters`);
-                console.log(`[Fallback Page ${pageNum}] OCR text preview:`, text.substring(0, 100));
-              } else {
-                console.warn(`[Fallback Page ${pageNum}] OCR returned no text`);
-              }
-            } catch (pageError) {
-              console.error(`[Fallback Page ${pageNum}] Error processing page for OCR:`, pageError);
-            }
-          }
-          
-          // Concatenate OCR results from all pages
-          const ocrTextTrimmed = ocrText.trim();
-          console.log(`OCR fallback complete: ${ocrTextTrimmed.length} total characters from all ${ocrMaxPages} pages`);
-          
-          if (ocrTextTrimmed.length > 0) {
-            console.log(`OCR fallback successful: ${ocrTextTrimmed.length} characters extracted`);
-            return ocrTextTrimmed;
-          } else {
-            console.warn('OCR fallback found no text from any page');
-          }
-        }
-      } catch (ocrError: any) {
-        console.error('OCR fallback also failed:', ocrError);
-        console.error('OCR fallback error details:', {
-          message: ocrError?.message,
-          stack: ocrError?.stack
-        });
-      }
-      
-      // If all methods fail, return empty string (will trigger filename-based analysis)
+      // If PDF loading fails, return empty string (will trigger filename-based analysis)
+      console.error('PDF loading failed completely');
       return '';
     }
   }
 
-  // Images - extract text using OCR (Tesseract.js)
+  // Images - extract text using OCR (Tesseract.js) with Hebrew RTL and layout detection
   // Support: jpg, jpeg, png, and other image types
   if (fileType.startsWith('image/') || 
       fileName.endsWith('.jpg') || 
@@ -485,19 +367,44 @@ export async function extractTextFromFile(file: File): Promise<string> {
       fileName.endsWith('.bmp') ||
       fileName.endsWith('.webp')) {
     try {
-      console.log('Starting OCR for image file...');
+      console.log('Starting OCR for image file with Hebrew RTL + layout/table detection...');
       // Dynamically import Tesseract
-      const Tesseract = await import('tesseract.js');
+      const TesseractModule = await import('tesseract.js') as any;
+      // Tesseract.js v5 uses createWorker as a named export
+      // Handle both named export and default export patterns
+      const createWorker = TesseractModule.createWorker || 
+                          (TesseractModule.default && TesseractModule.default.createWorker) ||
+                          (typeof TesseractModule === 'function' ? TesseractModule : null);
       
-      // Perform OCR with both English and Hebrew
-      const { data: { text } } = await Tesseract.recognize(file, 'eng+heb', {
+      if (!createWorker || typeof createWorker !== 'function') {
+        console.error('Tesseract.js createWorker not found. Available exports:', Object.keys(TesseractModule));
+        throw new Error('Tesseract.js createWorker not available');
+      }
+      
+      // Create and configure worker
+      const worker = await createWorker('heb+eng', 1, {
         logger: (m: any) => {
-          // Log progress
           if (m.status === 'recognizing text') {
             console.log(`OCR Progress: ${Math.round(m.progress * 100)}%`);
           }
         }
       });
+      
+      let text = '';
+      try {
+        // Set OCR parameters for Hebrew RTL and layout detection
+        await worker.setParameters({
+          tessedit_pageseg_mode: '11', // Sparse text for tables and structured layouts
+          preserve_interword_spaces: '1', // Preserve spaces for field-value pairs
+        });
+        
+        // Perform OCR on the image file
+        const ocrResult = await worker.recognize(file);
+        text = ocrResult?.data?.text || '';
+      } finally {
+        // Always terminate the worker
+        await worker.terminate();
+      }
       
       const extractedText = text.trim();
       console.log(`OCR extracted ${extractedText.length} characters from image`);
@@ -526,13 +433,416 @@ export async function extractTextFromFile(file: File): Promise<string> {
 }
 
 /**
+ * Parse structured data from Clalit medical summary document
+ * Extracts patient details, diagnoses, medications, etc.
+ */
+function parseClalitMedicalSummary(documentText: string): StructuredMedicalData | null {
+  if (!documentText || documentText.trim().length === 0) {
+    return null;
+  }
+
+  const text = documentText;
+  const result: StructuredMedicalData = {};
+
+  // Helper function to extract value after a label (supports RTL Hebrew)
+  // Returns null if value cannot be read (no inference or guessing)
+  const extractAfterLabel = (label: string, text: string): string | null => {
+    if (!text || !label) return null;
+    
+    // Try Hebrew label with various separators
+    // For RTL Hebrew, label might appear before or after value
+    const patterns = [
+      // Standard: label: value
+      new RegExp(`${label}\\s*:?\\s*([^\\n\\r]{1,200})`, 'i'),
+      // RTL: value label (value comes first in RTL)
+      new RegExp(`([^\\n\\r]{1,200})\\s*${label}`, 'i'),
+      // With colon: label: value
+      new RegExp(`${label}\\s*:\\s*([^\\n\\r]{1,200})`, 'i'),
+    ];
+    
+    for (const pattern of patterns) {
+      const match = text.match(pattern);
+      if (match && match[1]) {
+        const value = match[1].trim();
+        // Remove the label if it appears in the value
+        const cleaned = value.replace(new RegExp(label, 'gi'), '').trim();
+        // Only return if we have a meaningful value (not just the label)
+        if (cleaned.length > 0 && cleaned !== label && !cleaned.match(/^[:;,\\-\\s]+$/)) {
+          return cleaned;
+        }
+      }
+    }
+    // Return null if value cannot be read (no inference)
+    return null;
+  };
+
+  // Helper function to extract date (DD/MM/YYYY format)
+  const extractDate = (text: string): string | null => {
+    const datePatterns = [
+      /\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/,
+      /\b(\d{2})\/(\d{2})\/(\d{4})\b/,
+      /\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b/,
+    ];
+    
+    for (const pattern of datePatterns) {
+      const match = text.match(pattern);
+      if (match) {
+        const day = match[1].padStart(2, '0');
+        const month = match[2].padStart(2, '0');
+        const year = match[3];
+        // Validate date
+        const dayNum = parseInt(day);
+        const monthNum = parseInt(month);
+        const yearNum = parseInt(year);
+        
+        if (dayNum >= 1 && dayNum <= 31 && monthNum >= 1 && monthNum <= 12 && yearNum >= 1900 && yearNum <= 2100) {
+          try {
+            const date = new Date(yearNum, monthNum - 1, dayNum);
+            if (!isNaN(date.getTime()) && date.getDate() === dayNum && date.getMonth() === monthNum - 1) {
+              return `${year}-${month}-${day}`;
+            }
+          } catch (e) {
+            // Invalid date
+          }
+        }
+      }
+    }
+    return null;
+  };
+
+  // Extract document date - prioritize dates labeled as document date
+  // Helper to validate DD/MM/YYYY format (reject MM/DD/YYYY where month > 12)
+  const isValidDDMMYYYY = (dateStr: string): boolean => {
+    const parts = dateStr.split('/');
+    if (parts.length !== 3) return false;
+    const secondPart = parseInt(parts[1]);
+    // If second part > 12, it's likely MM/DD/YYYY format, reject it
+    return secondPart <= 12;
+  };
+  
+  // Priority 1: Look for dates explicitly labeled as document date
+  const documentDatePatterns = [
+    /תאריך[:\s]+(\d{1,2}\/\d{1,2}\/\d{4})/i,
+    /תאריך המסמך[:\s]+(\d{1,2}\/\d{1,2}\/\d{4})/i,
+    /תאריך[:\s]+(\d{2}\/\d{2}\/\d{4})/i,
+  ];
+  
+  for (const pattern of documentDatePatterns) {
+    const match = text.match(pattern);
+    if (match && match[1] && isValidDDMMYYYY(match[1])) {
+      const extracted = extractDate(match[1]);
+      // Only accept dates from 2000 onwards (exclude birth dates)
+      if (extracted) {
+        const year = parseInt(extracted.substring(0, 4));
+        if (year >= 2000) {
+          result.document_date = extracted;
+          break;
+        }
+      }
+    }
+  }
+  
+  // Priority 2: Look for date near "סיכום מידע רפואי" (Medical Information Summary)
+  // This is the most reliable indicator of document date in Clalit documents
+  if (!result.document_date) {
+    const summaryIndex = text.indexOf('סיכום מידע רפואי');
+    if (summaryIndex !== -1) {
+      const searchSection = text.substring(summaryIndex, summaryIndex + 200);
+      const dateMatches = Array.from(searchSection.matchAll(/(\d{2}\/\d{2}\/\d{4})/g));
+      
+      for (const dateMatch of dateMatches) {
+        const dateStr = dateMatch[1];
+        if (isValidDDMMYYYY(dateStr)) {
+          const extracted = extractDate(dateStr);
+          if (extracted) {
+            const year = parseInt(extracted.substring(0, 4));
+            // Only accept dates from 2000 onwards (exclude birth dates like 1981)
+            if (year >= 2000) {
+              result.document_date = extracted;
+              break;
+            }
+          }
+        }
+      }
+    }
+  }
+  
+  // Priority 3: Look for date near document header (first 800 chars, near "סיכום" or "תאריך")
+  if (!result.document_date) {
+    const headerSection = text.substring(0, 800);
+    const dateMatches = Array.from(headerSection.matchAll(/(\d{2}\/\d{2}\/\d{4})/g));
+    
+    for (const dateMatch of dateMatches) {
+      const dateStr = dateMatch[1];
+      if (!isValidDDMMYYYY(dateStr)) continue;
+      
+      const dateIndex = dateMatch.index || 0;
+      const summaryIndex = headerSection.indexOf('סיכום', dateIndex - 200);
+      const dateLabelIndex = headerSection.indexOf('תאריך', dateIndex - 200);
+      
+      if ((summaryIndex !== -1 && Math.abs(dateIndex - summaryIndex) < 150) ||
+          (dateLabelIndex !== -1 && Math.abs(dateIndex - dateLabelIndex) < 100)) {
+        result.document_date = extractDate(dateStr);
+        if (result.document_date) break;
+      }
+    }
+  }
+  
+  // Priority 4: Find most recent valid date from 2000 onwards (exclude birth dates and invalid formats)
+  if (!result.document_date) {
+    const allDates = text.match(/\d{2}\/\d{2}\/\d{4}/g);
+    if (allDates && allDates.length > 0) {
+      const currentYear = new Date().getFullYear();
+      const validDates = allDates
+        .filter(dateStr => isValidDDMMYYYY(dateStr)) // Only valid DD/MM/YYYY
+        .map(dateStr => ({ dateStr, date: extractDate(dateStr) }))
+        .filter(({ date }) => {
+          if (!date) return false;
+          const year = parseInt(date.substring(0, 4));
+          return year >= 2000 && year <= currentYear;
+        })
+        .sort((a, b) => {
+          if (!a.date || !b.date) return 0;
+          return b.date.localeCompare(a.date); // Most recent first
+        });
+      
+      if (validDates.length > 0) {
+        result.document_date = validDates[0].date || null;
+      }
+    }
+  }
+
+  // Extract healthcare provider
+  if (text.includes('כללית') || text.includes('Clalit') || text.includes('סיכום מידע רפואי')) {
+    result.healthcare_provider = 'Clalit';
+  }
+
+  // Patient details - more robust extraction
+  const patientSection = text.match(/פרטי המטופל[^]*?(?=אבחנה|רגישויות|תרופות|$)/i) ||
+                         text.match(/Patient Details[^]*?(?=Diagnoses|Sensitivities|Medications|$)/i);
+  
+  if (patientSection) {
+    const patientText = patientSection[0];
+    result.patient_name = extractAfterLabel('שם משפחה ופרטי', patientText) || 
+                          extractAfterLabel('שם', patientText) || null;
+    result.patient_id = extractAfterLabel('מס זהות', patientText) || null;
+    
+    const dobText = extractAfterLabel('ת\\.לידה', patientText) || 
+                    extractAfterLabel('תאריך לידה', patientText) ||
+                    patientText.match(/(\d{2}\/\d{2}\/\d{4})/)?.[1] || null;
+    if (dobText) {
+      result.date_of_birth = extractDate(dobText);
+    }
+    
+    result.gender = extractAfterLabel('מין', patientText) || 
+                    (patientText.match(/\bז\b/) ? 'ז' : patientText.match(/\bנ\b/) ? 'נ' : null);
+    result.locality = extractAfterLabel('ישוב', patientText) || null;
+    result.street = extractAfterLabel('רחוב', patientText) || null;
+    result.house_number = extractAfterLabel('מס בית', patientText) || null;
+    result.phone = extractAfterLabel('טלפון[^:]', patientText) || null;
+    result.additional_phone = extractAfterLabel('טלפון נוסף', patientText) || null;
+  } else {
+    // Fallback: search in full text
+    result.patient_name = extractAfterLabel('שם משפחה ופרטי', text) || 
+                          extractAfterLabel('שם', text) || null;
+    result.patient_id = extractAfterLabel('מס זהות', text) || null;
+    const dobText = extractAfterLabel('ת\\.לידה', text) || 
+                    extractAfterLabel('תאריך לידה', text) || null;
+    if (dobText) {
+      result.date_of_birth = extractDate(dobText);
+    }
+    result.gender = extractAfterLabel('מין', text) || 
+                    (text.match(/\bז\b/) ? 'ז' : text.match(/\bנ\b/) ? 'נ' : null);
+    result.locality = extractAfterLabel('ישוב', text) || null;
+    result.street = extractAfterLabel('רחוב', text) || null;
+    result.house_number = extractAfterLabel('מס בית', text) || null;
+    result.phone = extractAfterLabel('טלפון', text) || null;
+    result.additional_phone = extractAfterLabel('טלפון נוסף', text) || null;
+  }
+
+  // Physical measurements - more robust patterns
+  const heightMatch = text.match(/גובה[:\s]*(\d+)\s*cm/i) || 
+                      text.match(/גובה[:\s]*(\d+)/i) ||
+                      text.match(/(\d+)\s*cm[^]*גובה/i) ||
+                      text.match(/cm\s*(\d+)/i);
+  result.height = heightMatch ? `${heightMatch[1]} cm` : extractAfterLabel('גובה', text);
+
+  const weightMatch = text.match(/משקל[:\s]*(\d+)\s*kg/i) || 
+                      text.match(/משקל[:\s]*(\d+)/i) ||
+                      text.match(/(\d+)\s*kg[^]*משקל/i) ||
+                      text.match(/kg\s*(\d+)/i);
+  result.weight = weightMatch ? `${weightMatch[1]} kg` : extractAfterLabel('משקל', text);
+
+  const bmiMatch = text.match(/BMI[:\s]*([\d.]+)/i) || 
+                   text.match(/BMI[:\s]*([\d.]+)/) ||
+                   text.match(/([\d.]+)\s*BMI/i);
+  result.bmi = bmiMatch ? bmiMatch[1] : extractAfterLabel('BMI', text);
+
+  const bpMatch = text.match(/לחץ דם[:\s]*([\d./]+)/i) || 
+                  text.match(/B\\.P[:\s]*([\d./]+)/i) ||
+                  text.match(/B\\.P\s*([\d./]+)/i) ||
+                  text.match(/(\d{2,3}\s*\/\s*\d{2,3})[^]*לחץ/i);
+  result.blood_pressure = bpMatch ? bpMatch[1].replace(/\s+/g, '') : extractAfterLabel('לחץ דם', text);
+
+  result.smoking_status = extractAfterLabel('עישון', text) || 
+                          (text.match(/מעשן מעולם לא/i) ? 'מעשן מעולם לא' : 
+                           text.match(/מעשן/i) ? 'מעשן' : null);
+  result.age = extractAfterLabel('גיל', text) || 
+               (text.match(/גיל[:\s]*(\d+)/i)?.[1] || null);
+
+  // Doctor/Clinic information - look for doctor section
+  const doctorSection = text.match(/שם הרופא[^]*?(?=פרטי המטופל|אבחנה|$)/i) ||
+                        text.match(/Doctor[^]*?(?=Patient|Diagnoses|$)/i);
+  const searchText = doctorSection ? doctorSection[0] : text;
+  
+  result.doctor_name = extractAfterLabel('שם הרופא', searchText) || 
+                       (searchText.match(/ד"ר[:\s]*([^\n\r]+)/i)?.[1]?.trim() || null);
+  result.doctor_license_number = extractAfterLabel('מספר רשיון', searchText) || 
+                                  (searchText.match(/מספר רשיון[:\s]*(\d+)/i)?.[1] || null);
+  result.doctor_field = extractAfterLabel('תחום', searchText) || null;
+  result.clinic_name = extractAfterLabel('מרפאה', searchText) || null;
+  result.clinic_address = extractAfterLabel('כתובת', searchText) || null;
+  
+  // Phone and fax - be more specific to avoid patient phone
+  const clinicPhoneMatch = searchText.match(/טלפון[:\s]*(\d{2,3}-\d{7})/i) ||
+                           searchText.match(/טלפון[:\s]*(\d{10})/i);
+  result.clinic_phone = clinicPhoneMatch ? clinicPhoneMatch[1] : null;
+  
+  const clinicFaxMatch = searchText.match(/פקס[:\s]*(\d{2,3}-\d{7})/i) ||
+                         searchText.match(/פקס[:\s]*(\d{10})/i);
+  result.clinic_fax = clinicFaxMatch ? clinicFaxMatch[1] : null;
+  
+  result.clinic_district = extractAfterLabel('מחוז', searchText) || null;
+
+  // Extract diagnoses - look for "אבחנה" or "Current Diagnoses" section
+  const diagnosesSection = text.match(/אבחנה[^]*?(?=רגישויות|תרופות|נחתם|$)/i) || 
+                                 text.match(/Current Diagnoses[^]*?(?=Sensitivities|Medications|Signed|$)/i) ||
+                                 text.match(/בעיות פעילות[^]*?(?=רגישויות|תרופות|$)/i);
+  if (diagnosesSection) {
+    const diagnosesText = diagnosesSection[0];
+    const diagnoses: Array<{problem?: string | null; description?: string | null; discovery_date?: string | null}> = [];
+    
+    // Try to extract diagnosis rows (problem, description, date)
+    // Look for patterns like: "OBESITY", "LOW BACK COMPLT.W/O RADIATION" with dates
+    const diagnosisLines = diagnosesText.split('\n').filter(line => {
+      const trimmed = line.trim();
+      return trimmed.length > 3 && 
+             (trimmed.match(/^[A-Z][A-Z\s.()]+$/) || // All caps diagnosis
+              trimmed.match(/[A-Z]{3,}/) || // Contains uppercase words
+              trimmed.match(/\d{2}\/\d{2}\/\d{4}/)); // Contains date
+    });
+    
+    for (const line of diagnosisLines) {
+      const dateMatch = line.match(/(\d{2}\/\d{2}\/\d{4})/);
+      // Match uppercase diagnosis names (e.g., "OBESITY", "LOW BACK COMPLT.W/O RADIATION")
+      const problemMatch = line.match(/([A-Z][A-Z\s.()/W]+[A-Z])/) ||
+                          line.match(/([A-Z]{3,}[A-Z\s.()/W]*)/);
+      
+      if (problemMatch || dateMatch) {
+        const problem = problemMatch ? problemMatch[1].trim().replace(/\s+/g, ' ') : null;
+        const date = dateMatch ? extractDate(dateMatch[1]) : null;
+        
+        // Only add if we have at least a problem or date
+        if (problem || date) {
+          diagnoses.push({
+            problem: problem,
+            description: null,
+            discovery_date: date
+          });
+        }
+      }
+    }
+    
+    if (diagnoses.length > 0) {
+      result.diagnoses = diagnoses;
+    }
+  }
+
+  // Extract sensitivities - look for "רגישויות" section
+  const sensitivitiesSection = text.match(/רגישויות[^]*?(?=תרופות|$)/i) || 
+                              text.match(/Sensitivities[^]*?(?=Medications|$)/i);
+  if (sensitivitiesSection) {
+    const sensitivitiesText = sensitivitiesSection[0];
+    const sensitivities: Array<{substance?: string | null; severity?: string | null; reported_by?: string | null; reaction?: string | null}> = [];
+    
+    // Look for G6PD or other sensitivity mentions
+    if (sensitivitiesText.match(/G6PD/i)) {
+      sensitivities.push({
+        substance: null,
+        severity: null,
+        reported_by: null,
+        reaction: 'G6PD Deficiency'
+      });
+    }
+    
+    if (sensitivities.length > 0) {
+      result.sensitivities = sensitivities;
+    }
+  }
+
+  // Extract medications - look for "תרופות" section
+  const medicationsSection = text.match(/תרופות קבועות[^]*?(?=נחתם|חתימה|$)/i) || 
+                            text.match(/תרופות[^]*?(?=נחתם|חתימה|$)/i) ||
+                            text.match(/Medications[^]*?(?=Signed|$)/i);
+  if (medicationsSection) {
+    const medicationsText = medicationsSection[0];
+    const medications: Array<{name?: string | null; quantity?: string | null; administration?: string | null; frequency?: string | null; times?: string | null}> = [];
+    
+    // Extract medication lines - look for medication names and dosages
+    const medicationLines = medicationsText.split('\n').filter(line => {
+      const trimmed = line.trim();
+      return trimmed.length > 5 && 
+             (trimmed.match(/[A-Z]/) || // Contains uppercase
+              trimmed.includes('יחידות') || 
+              trimmed.includes('כמוסות') || 
+              trimmed.includes('זריקה') ||
+              trimmed.match(/\d+\s*(MG|mg|ml|ML)/)); // Contains dosage
+    });
+    
+    for (const line of medicationLines) {
+      // Try to extract medication name (e.g., "PEN NEEDLE 31GX8MM", "SAXENDA(M)PEN", "LANSOPRAZOLE")
+      const nameMatch = line.match(/([A-Z][A-Z\s()0-9/<>MGX]+[A-Z0-9])/) ||
+                       line.match(/([A-Z][A-Z\s()0-9/<>MG]+)/);
+      
+      // Extract quantity and unit
+      const quantityMatch = line.match(/(\d+)\s*(יחידות|כמוסות|זריקה|כמוסה|יחידה)/i);
+      
+      // Extract frequency
+      const frequencyMatch = line.match(/ביום/i) ? 'ביום' : null;
+      
+      // Extract dosage if present
+      const dosageMatch = line.match(/(\d+\s*(MG|mg|ml|ML)\s*\/\s*\d+\s*(ML|ml))/i);
+      
+      if (nameMatch || quantityMatch) {
+        const name = nameMatch ? nameMatch[1].trim().replace(/\s+/g, ' ') : null;
+        const quantity = quantityMatch ? `${quantityMatch[1]} ${quantityMatch[2]}` : null;
+        
+        medications.push({
+          name: name,
+          quantity: quantity,
+          administration: dosageMatch ? dosageMatch[0] : null,
+          frequency: frequencyMatch,
+          times: null
+        });
+      }
+    }
+    
+    if (medications.length > 0) {
+      result.medications = medications;
+    }
+  }
+
+  return result;
+}
+
+/**
  * Analyze medical document using AI/NLP
  * This function should call your AI service (OpenAI, Claude, etc.)
  */
 export async function analyzeDocument(
   documentText: string,
   fileName?: string,
-  apiKey?: string
+  _apiKey?: string
 ): Promise<DocumentAnalysis> {
   // If no text but we have filename, use filename for analysis
   const textToAnalyze = documentText && documentText.trim().length > 0 
@@ -546,9 +856,6 @@ export async function analyzeDocument(
       summary: 'No text content found in document.',
     };
   }
-
-  // Replace placeholder in prompt
-  const prompt = ANALYSIS_PROMPT.replace('{{document_text}}', documentText);
 
   // TODO: Replace this with your actual AI service call
   // Example with OpenAI:
@@ -585,70 +892,155 @@ export async function analyzeDocument(
   }
   */
 
-  // Enhanced date extraction with multiple patterns
-  const datePatterns = [
-    // DD/MM/YYYY or MM/DD/YYYY
-    /\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/g,
-    // YYYY-MM-DD
-    /\b(\d{4})-(\d{1,2})-(\d{1,2})\b/g,
-    // MM/YYYY
-    /\b(\d{1,2})\/(\d{4})\b/g,
-    // DD.MM.YYYY
-    /\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b/g,
-    // YYYY/MM/DD
-    /\b(\d{4})\/(\d{1,2})\/(\d{1,2})\b/g,
-    // Hebrew date formats: DD/MM/YYYY with Hebrew text
-    /\b(\d{1,2})\s*\/\s*(\d{1,2})\s*\/\s*(\d{4})\b/g,
-    // Dates with Hebrew month names
-    /\b(\d{1,2})\s+(ינואר|פברואר|מרץ|מרס|אפריל|מאי|יוני|יולי|אוגוסט|ספטמבר|אוקטובר|נובמבר|דצמבר)\s+(\d{4})\b/gi,
-  ];
+  // Enhanced date extraction with priority for document date
+  // Helper function to parse date string as DD/MM/YYYY (Hebrew format)
+  // Also validates that the date makes sense (rejects MM/DD/YYYY format dates where month > 12)
+  const parseDateDDMMYYYY = (dateStr: string): Date | null => {
+    if (!dateStr.includes('/')) return null;
+    const parts = dateStr.split('/').map(p => p.trim());
+    if (parts.length !== 3) return null;
+    
+    const firstPart = parseInt(parts[0]);
+    const secondPart = parseInt(parts[1]);
+    const year = parseInt(parts[2]);
+    
+    // Validate year
+    if (year < 1900 || year > 2100) return null;
+    
+    let day: number, month: number;
+    
+    // If second part > 12, it's likely MM/DD/YYYY format (invalid for Hebrew docs)
+    // Reject dates like 04/30/2023 (month 30 doesn't exist in DD/MM/YYYY)
+    if (secondPart > 12) {
+      return null; // This is likely MM/DD/YYYY format, reject it
+    }
+    
+    // Assume DD/MM/YYYY format (Hebrew documents)
+    day = firstPart;
+    month = secondPart;
+    
+    // Validate day and month
+    if (day < 1 || day > 31 || month < 1 || month > 12) {
+      return null;
+    }
+    
+    // Create date and validate
+    const date = new Date(year, month - 1, day);
+    if (isNaN(date.getTime()) || date.getDate() !== day || date.getMonth() !== month - 1) {
+      return null;
+    }
+    
+    return date;
+  };
 
   let foundDate = 'Not found';
-  const allDates: Array<{ date: Date; str: string }> = [];
-
-  // Collect all potential dates
-  for (const pattern of datePatterns) {
-    const matches = textToAnalyze.matchAll(pattern);
-    for (const match of matches) {
-      try {
-        let date: Date | null = null;
-        const dateStr = match[0];
-        
-        // Try direct parsing first
-        date = new Date(dateStr);
-        
-        // If that fails, try manual parsing for DD/MM/YYYY
-        if (isNaN(date.getTime()) && dateStr.includes('/')) {
-          const parts = dateStr.split('/').map(p => p.trim());
-          if (parts.length === 3) {
-            const day = parseInt(parts[0]);
-            const month = parseInt(parts[1]);
-            const year = parseInt(parts[2]);
-            // Validate reasonable values
-            if (day >= 1 && day <= 31 && month >= 1 && month <= 12 && year >= 1900 && year <= 2100) {
-              // Try DD/MM/YYYY first (common in Hebrew documents)
-              date = new Date(year, month - 1, day);
-              // If invalid, try MM/DD/YYYY
-              if (isNaN(date.getTime()) || date.getDate() !== day) {
-                date = new Date(year, day - 1, month);
-              }
-            }
-          }
-        }
-        
-        if (date && !isNaN(date.getTime()) && date.getFullYear() >= 1900 && date.getFullYear() <= 2100) {
-          allDates.push({ date, str: dateStr });
-        }
-      } catch (e) {
-        // Continue to next match
+  
+  // Priority 1: Look for dates explicitly labeled as document date near Hebrew labels
+  // Search for dates that appear right after "תאריך:" or "תאריך המסמך:"
+  const documentDatePatterns = [
+    /תאריך[:\s]+(\d{1,2}\/\d{1,2}\/\d{4})/i,
+    /תאריך המסמך[:\s]+(\d{1,2}\/\d{1,2}\/\d{4})/i,
+    /תאריך[:\s]+(\d{2}\/\d{2}\/\d{4})/i,
+    /Document Date[:\s]+(\d{1,2}\/\d{1,2}\/\d{4})/i,
+  ];
+  
+  for (const pattern of documentDatePatterns) {
+    const match = textToAnalyze.match(pattern);
+    if (match && match[1]) {
+      const date = parseDateDDMMYYYY(match[1]);
+      if (date) {
+        foundDate = date.toISOString().split('T')[0];
+        console.log('Found document date from label:', foundDate, 'from:', match[1]);
+        break;
       }
     }
   }
-
-  // Choose the most recent date (likely the document date)
-  if (allDates.length > 0) {
-    allDates.sort((a, b) => b.date.getTime() - a.date.getTime());
-    foundDate = allDates[0].date.toISOString().split('T')[0];
+  
+  // Priority 2: Look for date near "סיכום מידע רפואי" (Medical Information Summary)
+  // This is the main title of Clalit documents - dates here are almost certainly document dates
+  if (foundDate === 'Not found') {
+    // Look for date within 200 characters after "סיכום מידע רפואי"
+    const summaryIndex = textToAnalyze.indexOf('סיכום מידע רפואי');
+    if (summaryIndex !== -1) {
+      const searchSection = textToAnalyze.substring(summaryIndex, summaryIndex + 200);
+      const dateMatches = searchSection.matchAll(/(\d{2}\/\d{2}\/\d{4})/g);
+      
+      for (const dateMatch of dateMatches) {
+        const dateStr = dateMatch[1];
+        const date = parseDateDDMMYYYY(dateStr);
+        // Only accept dates from 2000 onwards (exclude birth dates like 1981)
+        if (date && date.getFullYear() >= 2000) {
+          foundDate = date.toISOString().split('T')[0];
+          console.log('Found document date near "סיכום מידע רפואי":', foundDate, 'from:', dateStr);
+          break;
+        }
+      }
+    }
+  }
+  
+  // Priority 3: Look for date near document header/title (first 800 chars, near "סיכום" or "תאריך")
+  if (foundDate === 'Not found') {
+    const headerSection = textToAnalyze.substring(0, 800);
+    const dateMatches = headerSection.matchAll(/(\d{2}\/\d{2}\/\d{4})/g);
+    
+    for (const dateMatch of dateMatches) {
+      const dateStr = dateMatch[1];
+      const dateIndex = dateMatch.index || 0;
+      const date = parseDateDDMMYYYY(dateStr);
+      
+      // Only accept dates from 2000 onwards (exclude birth dates)
+      if (date && date.getFullYear() >= 2000) {
+        // Check if this date is near "סיכום" or "תאריך" in the header
+        const summaryIndex = headerSection.indexOf('סיכום', dateIndex - 200);
+        const dateLabelIndex = headerSection.indexOf('תאריך', dateIndex - 200);
+        
+        if ((summaryIndex !== -1 && Math.abs(dateIndex - summaryIndex) < 150) ||
+            (dateLabelIndex !== -1 && Math.abs(dateIndex - dateLabelIndex) < 100)) {
+          foundDate = date.toISOString().split('T')[0];
+          console.log('Found document date near header label:', foundDate, 'from:', dateStr);
+          break;
+        }
+      }
+    }
+  }
+  
+  // Priority 4: Collect all valid dates and choose the most recent (but exclude very old dates like birth dates)
+  if (foundDate === 'Not found') {
+    const datePatterns = [
+      /\b(\d{2})\/(\d{2})\/(\d{4})\b/g,
+      /\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/g,
+    ];
+    
+    const allDates: Array<{ date: Date; str: string; index: number }> = [];
+    const currentYear = new Date().getFullYear();
+    
+    for (const pattern of datePatterns) {
+      const matches = textToAnalyze.matchAll(pattern);
+      for (const match of matches) {
+        const dateStr = match[0];
+        const date = parseDateDDMMYYYY(dateStr);
+        
+        if (date && date.getFullYear() >= 2000 && date.getFullYear() <= currentYear) {
+          // Exclude very old dates (likely birth dates) - only consider dates from 2000 onwards
+          allDates.push({ date, str: dateStr, index: match.index || 0 });
+        }
+      }
+    }
+    
+    // Choose the most recent date (likely the document date)
+    // But prefer dates that appear earlier in the document (more likely to be document date)
+    if (allDates.length > 0) {
+      // Sort by date (most recent first), but if dates are close, prefer earlier position
+      allDates.sort((a, b) => {
+        const dateDiff = b.date.getTime() - a.date.getTime();
+        if (Math.abs(dateDiff) < 30 * 24 * 60 * 60 * 1000) { // Within 30 days
+          return a.index - b.index; // Prefer earlier in document
+        }
+        return dateDiff; // Otherwise prefer more recent
+      });
+      foundDate = allDates[0].date.toISOString().split('T')[0];
+      console.log('Found document date (most recent):', foundDate, 'from:', allDates[0].str);
+    }
   }
 
   // Enhanced type detection based on keywords (both English and Hebrew)
@@ -744,17 +1136,32 @@ export async function analyzeDocument(
     ? `This is a ${docType.toLowerCase()}. ${summaryText}`
     : summaryText;
 
+  // Parse structured data for medical summaries (especially Clalit documents)
+  let structuredData: StructuredMedicalData | null = null;
+  if (docType === 'Medical summary' || textToAnalyze.includes('סיכום מידע רפואי') || 
+      textToAnalyze.includes('כללית') || textToAnalyze.includes('Clalit')) {
+    try {
+      structuredData = parseClalitMedicalSummary(textToAnalyze);
+      console.log('Structured data extracted:', structuredData);
+    } catch (parseError) {
+      console.error('Error parsing structured data:', parseError);
+      // Continue without structured data
+    }
+  }
+
   console.log('Document Analysis Results:', {
     date: foundDate,
     type: docType,
     textLength: textToAnalyze.length,
-    extractedText: textToAnalyze.substring(0, 100) + '...'
+    extractedText: textToAnalyze.substring(0, 100) + '...',
+    hasStructuredData: structuredData !== null
   });
 
   return {
     document_date: foundDate,
     document_type: docType,
     summary: summary,
+    structured_data: structuredData || undefined,
   };
 }
 

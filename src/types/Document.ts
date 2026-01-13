@@ -13,4 +13,6 @@ export interface Document {
 export interface DocumentWithClinic extends Document {
   clinic_name?: string;
   clinic_address?: string | null;
+  category?: string | null;
+  summary?: string | null;
 }

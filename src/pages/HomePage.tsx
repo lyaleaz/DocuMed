@@ -183,6 +183,8 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
               created_at: doc['date-upload'] ? new Date(doc['date-upload']).toISOString() : new Date().toISOString(),
               clinic_name: undefined,
               clinic_address: undefined,
+              category: doc.category || null, // Document category
+              summary: doc.summary || null, // Document summary
             };
           })
           // Filter by user ID: use user_id column if available, otherwise check storage path
@@ -287,13 +289,37 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
     try {
       if (shouldShare) {
         // Add share - insert into document_clinics table
-        console.log('Saving clinic selection to database:', { documentId, clinicId });
+        // First, fetch the document's category and summary from the documents table
+        // First, fetch the document's category and summary from the documents table
+        const { data: documentData, error: docError } = await supabase
+          .from('documents')
+          .select('category, summary')
+          .eq('id', documentId)
+          .single();
+
+        if (docError) {
+          console.error('Error fetching document data:', docError);
+          // Continue anyway, just use null values
+        }
+
+        const documentCategory = documentData?.category || null;
+        const documentSummary = documentData?.summary || null;
+
+        console.log('Saving clinic selection to database:', { 
+          documentId, 
+          clinicId, 
+          category: documentCategory,
+          summary: documentSummary ? (documentSummary.substring(0, 50) + '...') : null
+        });
+        
         const { data, error } = await supabase
           .from('document_clinics')
           .insert({
             document_id: documentId,
             clinic_id: clinicId,
             user_id: user.id, // Track which user shared the document
+            category: documentCategory, // Document category from documents table
+            summary: documentSummary, // Summary from documents table
           })
           .select();
 
@@ -580,12 +606,14 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
         : summaryText;
       
       // Prepare insert data using only columns that exist in the database
-      // Schema: id, name, date-upload, type, user_id
+      // Schema: id, name, date-upload, type, user_id, category, summary
       const insertData: any = {
         user_id: user.id, // Link document to user
         name: nameWithPath, // Store filename and path: "original_filename|storage_path"
         type: fileTypeToSave, // File type (e.g., "pdf", "png", "application/pdf")
         'date-upload': documentDateToSave, // Date extracted from document content (not upload date)
+        category: documentCategoryToSave, // Document category from analysis (e.g., "Lab test / Blood test")
+        summary: fullSummary || null, // Summary from analysis, combined with notes if provided
       };
 
       const { data: documentData, error: dbError } = await supabase
@@ -619,6 +647,8 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
           document_id: documentData.id,
           clinic_id: clinicId,
           user_id: user.id, // Track which user shared the document
+          category: documentCategoryToSave, // Document category from analysis
+          summary: fullSummary || null, // Summary from analysis, combined with notes if provided
         }));
 
         const { data: shareData, error: shareError } = await supabase
@@ -738,6 +768,8 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
                           <th className="table-header-name">שם המסמך</th>
                           <th className="table-header-type">סוג</th>
                           <th className="table-header-date">תאריך</th>
+                          <th className="table-header-category">קטגוריה</th>
+                          <th className="table-header-summary">סיכום</th>
                           <th className="table-header-share">שתף עם מרפאות</th>
                           <th className="table-header-download">הורדה</th>
                         </tr>
@@ -807,6 +839,24 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
                                 <span className="file-type-badge">{fileExtension}</span>
                               </td>
                               <td className="table-cell-date">{formattedDate}</td>
+                              <td className="table-cell-category">
+                                {doc.category ? (
+                                  <span className="category-badge" title={doc.category}>
+                                    {doc.category}
+                                  </span>
+                                ) : (
+                                  <span className="category-empty">—</span>
+                                )}
+                              </td>
+                              <td className="table-cell-summary">
+                                {doc.summary ? (
+                                  <span className="summary-text" title={doc.summary}>
+                                    {doc.summary.length > 50 ? `${doc.summary.substring(0, 50)}...` : doc.summary}
+                                  </span>
+                                ) : (
+                                  <span className="summary-empty">—</span>
+                                )}
+                              </td>
                               <td className="table-cell-share">
                                 {joinedClinics.length > 0 ? (
                                   <div className="document-clinic-selection">
@@ -952,7 +1002,7 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
                             // Return a safe fallback row
                             return (
                               <tr key={doc?.id || 'error'} className="document-table-row">
-                                <td colSpan={5} className="table-cell-name" style={{ color: '#ef4444', padding: '12px' }}>
+                                <td colSpan={7} className="table-cell-name" style={{ color: '#ef4444', padding: '12px' }}>
                                   שגיאה בטעינת המסמך: {doc?.file_name || 'לא ידוע'}
                                 </td>
                               </tr>

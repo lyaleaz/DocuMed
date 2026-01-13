@@ -191,12 +191,14 @@ export default function UploadPage({ user, selectedClinicId, onBack, onUploadSuc
       });
 
       // Insert data using only columns that exist in the database
-      // Schema: id, name, date-upload, type, user_id
+      // Schema: id, name, date-upload, type, user_id, category, summary
       const insertData: any = {
         user_id: user.id,
         name: `${selectedFile.name}|${filePath}`, // Store filename and path in name column
         'date-upload': documentDateToSave, // Date extracted from document content
         type: fileTypeToSave, // File type (e.g., "application/pdf", "image/png")
+        category: documentCategoryToSave, // Document category from analysis (e.g., "Lab test / Blood test")
+        summary: summaryText || null, // Summary from analysis
       };
 
       const { error: dbError } = await supabase
