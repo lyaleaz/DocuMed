@@ -173,7 +173,7 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
             
             return {
               id: doc.id,
-              user_id: user.id, // Use current user ID since there's no user_id column
+              user_id: doc.user_id || user.id, // Use user_id from database if available
               clinic_id: null, // No clinic_id column
               file_name: fileName,
               file_path: storagePath || `documents/${doc.id}`, // Use stored path or generate one
@@ -185,10 +185,14 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
               clinic_address: undefined,
             };
           })
-          // Filter by user ID: check if storage path starts with user.id
+          // Filter by user ID: use user_id column if available, otherwise check storage path
           .filter((doc) => {
+            // First try to filter by user_id column if it exists and matches
+            if (doc.user_id) {
+              return String(doc.user_id) === String(user.id);
+            }
+            // Fallback: check if storage path starts with user.id
             if (!doc.file_path) return false;
-            // Check if path starts with user.id (format: "{user.id}/..." or "{user.id}_...")
             return doc.file_path.startsWith(`${user.id}/`) || doc.file_path.startsWith(`${user.id}_`);
           });
         
@@ -289,6 +293,7 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
           .insert({
             document_id: documentId,
             clinic_id: clinicId,
+            user_id: user.id, // Track which user shared the document
           })
           .select();
 
@@ -574,17 +579,13 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
         ? `${summaryText}${summaryText ? '\n\n' : ''}הערות: ${notes}`
         : summaryText;
       
-      // Prepare insert data with both old and new schema fields
+      // Prepare insert data using only columns that exist in the database
+      // Schema: id, name, date-upload, type, user_id
       const insertData: any = {
         user_id: user.id, // Link document to user
-        name: nameWithPath, // Store filename and path (old schema)
+        name: nameWithPath, // Store filename and path: "original_filename|storage_path"
         type: fileTypeToSave, // File type (e.g., "pdf", "png", "application/pdf")
         'date-upload': documentDateToSave, // Date extracted from document content (not upload date)
-        // Also include new schema fields
-        file_name: selectedFile.name,
-        file_path: filePath,
-        file_size: selectedFile.size,
-        file_type: fileTypeToSave,
       };
 
       const { data: documentData, error: dbError } = await supabase
@@ -617,6 +618,7 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
         const shareRecords = Array.from(selectedClinicIds).map(clinicId => ({
           document_id: documentData.id,
           clinic_id: clinicId,
+          user_id: user.id, // Track which user shared the document
         }));
 
         const { data: shareData, error: shareError } = await supabase
