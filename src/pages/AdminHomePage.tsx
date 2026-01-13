@@ -86,7 +86,6 @@ interface SharedDocument {
   user_id: number;
   user_name: string;
   user_email: string;
-  shared_at: string;
   accepted_at: string | null;
 }
 
@@ -112,48 +111,129 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
     const fetchSharedDocuments = async () => {
       try {
         setDocumentsLoading(true);
-        
-        // Get clinic ID from user (clinic users have their clinic ID as their user ID)
-        const clinicId = user.id;
-        console.log('Fetching documents for clinic ID:', clinicId);
-        
-        // Fetch documents shared with this clinic
-        // Use explicit join instead of relationship syntax to avoid schema cache issues
+
+        // Step 1: Find clinic ID by matching clinic user's email with clinic.email
+        let clinicId: number | null = null;
+        try {
+          console.log('🔍 Looking up clinic for email:', user.email);
+          const { data: clinicData, error: clinicError } = await supabase
+            .from('clinic')
+            .select('id')
+            .eq('email', user.email)
+            .maybeSingle();
+
+          if (clinicError) {
+            console.error('❌ Error fetching clinic for shared documents:', clinicError);
+            console.error('Error details:', {
+              message: clinicError?.message,
+              code: clinicError?.code,
+              details: clinicError?.details,
+              hint: clinicError?.hint
+            });
+            setSharedDocuments([]);
+            setDocumentsLoading(false);
+            return;
+          }
+
+          if (!clinicData || !clinicData.id) {
+            console.error('❌ No clinic found for email when fetching documents:', user.email);
+            setSharedDocuments([]);
+            setDocumentsLoading(false);
+            return;
+          }
+
+          clinicId = clinicData.id;
+          console.log('✅ Found clinic ID:', clinicId, 'for email:', user.email);
+        } catch (clinicErr: any) {
+          console.error('❌ Unexpected error while resolving clinic ID:', clinicErr);
+          console.error('Error details:', {
+            message: clinicErr?.message,
+            code: clinicErr?.code,
+            details: clinicErr?.details
+          });
+          setSharedDocuments([]);
+          setDocumentsLoading(false);
+          return;
+        }
+
+        // Step 2: Fetch documents shared with this clinic from document_clinics
+        console.log('🔍 Querying document_clinics for clinic_id:', clinicId);
         const { data: sharesData, error: sharesError } = await supabase
           .from('document_clinics')
           .select(`
             id,
             document_id,
-            shared_at,
             accepted_at
           `)
-          .eq('clinic_id', clinicId)
-          .order('shared_at', { ascending: false });
+          .eq('clinic_id', clinicId);
 
         if (sharesError) {
-          console.error('Error fetching shared documents:', sharesError);
+          console.error('❌ Error fetching shared documents from document_clinics:', sharesError);
+          console.error('Error details:', {
+            message: sharesError?.message,
+            code: sharesError?.code,
+            details: sharesError?.details,
+            hint: sharesError?.hint
+          });
           setSharedDocuments([]);
+          setDocumentsLoading(false);
           return;
         }
 
-        console.log('Raw shares data:', sharesData);
+        console.log('✅ Raw shares data from document_clinics:', sharesData);
+        console.log('📊 Number of shares found:', sharesData?.length || 0);
 
         if (sharesData && sharesData.length > 0) {
-          // Get document IDs from shares
-          const documentIds = sharesData.map((share: any) => share.document_id).filter(Boolean);
+          // Get document IDs from shares and validate them
+          const rawDocumentIds = sharesData.map((share: any) => share.document_id);
+          console.log('📄 Raw document IDs from shares:', rawDocumentIds);
+          console.log('📄 Document ID types:', rawDocumentIds.map(id => typeof id));
           
-          // Fetch documents separately to avoid relationship issues
-          const { data: documentsData, error: documentsError } = await supabase
-            .from('documents')
-            .select('id, name, file_name, file_path, file_type, type, uploaded_at, "date-upload", user_id')
-            .in('id', documentIds);
+          // Filter and validate document IDs: ensure they are numbers, not null/undefined/NaN
+          const documentIds = rawDocumentIds
+            .filter((id: any) => id != null && id !== '' && !isNaN(Number(id)))
+            .map((id: any) => Number(id))
+            .filter((id: number) => id > 0); // Ensure positive integers
           
-          if (documentsError) {
-            console.error('Error fetching documents:', documentsError);
+          console.log('📄 Validated document IDs to fetch:', documentIds);
+          console.log('📄 Document IDs count:', documentIds.length);
+          
+          // Early return if no valid document IDs
+          if (documentIds.length === 0) {
+            console.warn('⚠️ No valid document IDs found after validation');
             setSharedDocuments([]);
+            setDocumentsLoading(false);
             return;
           }
+
+          // Step 3: Fetch document details for all shared document IDs
+          // Only select columns that exist in the documents table schema
+          const selectColumns = 'id, file_name, file_path, file_type, uploaded_at, user_id';
+          console.log('🔍 Fetching documents with query:');
+          console.log('  Table: documents');
+          console.log('  Select:', selectColumns);
+          console.log('  Filter: .in("id",', documentIds, ')');
           
+          const { data: documentsData, error: documentsError } = await supabase
+            .from('documents')
+            .select(selectColumns)
+            .in('id', documentIds);
+
+          if (documentsError) {
+            console.error('❌ Error fetching documents:', documentsError);
+            console.error('Error details:', {
+              message: documentsError?.message,
+              code: documentsError?.code,
+              details: documentsError?.details,
+              hint: documentsError?.hint
+            });
+            setSharedDocuments([]);
+            setDocumentsLoading(false);
+            return;
+          }
+
+          console.log('✅ Documents fetched:', documentsData?.length || 0, documentsData);
+
           // Create a map of document_id -> document
           const documentsMap = new Map();
           if (documentsData) {
@@ -161,18 +241,18 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
               documentsMap.set(doc.id, doc);
             });
           }
-          
-          // Fetch user information for all documents
+
+          // Step 4: Fetch user (patient) information for all documents
           const userIds = [...new Set(documentsData?.map((doc: any) => doc.user_id).filter(Boolean) || [])];
           console.log('User IDs to fetch:', userIds);
-          
+
           let usersMap = new Map();
           if (userIds.length > 0) {
             const { data: usersData, error: usersError } = await supabase
               .from('users')
               .select('id, name, email')
               .in('id', userIds);
-            
+
             if (usersError) {
               console.error('Error fetching users:', usersError);
             } else if (usersData) {
@@ -180,7 +260,7 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
               console.log('Users map:', usersMap);
             }
           }
-          
+
           const mappedDocuments: SharedDocument[] = sharesData
             .map((share: any) => {
               const doc = documentsMap.get(share.document_id);
@@ -188,46 +268,60 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
                 console.warn('Document not found for share:', share);
                 return null;
               }
-              
-              // Parse file name from name field (format: "filename|path" or just "filename")
-              const nameParts = (doc.name || '').split('|');
-              const fileName = nameParts[0] || doc.file_name || 'Unknown';
-              const filePath = nameParts[1] || doc.file_path || '';
-              
-              // Get date - prefer date-upload if available, otherwise uploaded_at
-              let dateValue = doc['date-upload'] || doc.uploaded_at;
+
+              // Get file name and path from document
+              // file_name is the primary field, file_path is the storage path
+              const fileName = doc.file_name || 'Unknown';
+              const filePath = doc.file_path || '';
+
+              // Get date from uploaded_at
+              let dateValue = doc.uploaded_at;
               if (dateValue && typeof dateValue === 'string' && !dateValue.includes('T')) {
                 // If it's just a date string (YYYY-MM-DD), convert to ISO
                 dateValue = dateValue + 'T00:00:00Z';
               }
               const uploadDate = dateValue || new Date().toISOString();
-              
+
               const userInfo = usersMap.get(doc.user_id) || {};
-              
+
               return {
                 id: share.id,
                 document_id: doc.id,
                 file_name: fileName,
                 file_path: filePath,
-                file_type: doc.file_type || doc.type || 'unknown',
+                file_type: doc.file_type || 'unknown',
                 uploaded_at: uploadDate,
                 user_id: doc.user_id,
                 user_name: userInfo.name || 'ללא שם',
                 user_email: userInfo.email || 'ללא אימייל',
-                shared_at: share.shared_at,
                 accepted_at: share.accepted_at || null,
               };
             })
             .filter((doc: SharedDocument | null) => doc !== null) as SharedDocument[];
+
+          console.log('✅ Mapped documents:', mappedDocuments);
+          console.log('📊 Final count of mapped documents:', mappedDocuments.length);
           
-          console.log('Mapped documents:', mappedDocuments);
-          setSharedDocuments(mappedDocuments);
+          // Sort by uploaded_at date (newest first), handling null values
+          const sortedDocuments = mappedDocuments.sort((a, b) => {
+            const dateA = a.uploaded_at ? new Date(a.uploaded_at).getTime() : 0;
+            const dateB = b.uploaded_at ? new Date(b.uploaded_at).getTime() : 0;
+            return dateB - dateA; // Descending order (newest first)
+          });
+          
+          setSharedDocuments(sortedDocuments);
         } else {
-          console.log('No shared documents found');
+          console.log('⚠️ No shared documents found in document_clinics for clinic_id:', clinicId);
           setSharedDocuments([]);
         }
-      } catch (err) {
-        console.error('Error fetching shared documents:', err);
+      } catch (err: any) {
+        console.error('❌ Error fetching shared documents:', err);
+        console.error('Error details:', {
+          message: err?.message,
+          code: err?.code,
+          details: err?.details,
+          hint: err?.hint
+        });
         setSharedDocuments([]);
       } finally {
         setDocumentsLoading(false);
@@ -235,7 +329,7 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
     };
 
     fetchSharedDocuments();
-  }, [user.id]);
+  }, [user.id, user.email]);
 
   useEffect(() => {
     const fetchUsers = async () => {
