@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import './AdminHomePage.css';
 import logoImage from '../assets/logo.jpeg';
 import { supabase } from '../supabaseClient';
@@ -101,6 +101,16 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
   const [sharedDocuments, setSharedDocuments] = useState<SharedDocument[]>([]);
   const [documentsLoading, setDocumentsLoading] = useState(true);
   const [acceptingDocuments, setAcceptingDocuments] = useState<Set<number>>(new Set());
+  const [dateFilterStart, setDateFilterStart] = useState<string>('');
+  const [dateFilterEnd, setDateFilterEnd] = useState<string>('');
+  const [typeFilter, setTypeFilter] = useState<string>('');
+  const [categoryFilter, setCategoryFilter] = useState<string>('');
+  const [showDateFilter, setShowDateFilter] = useState(false);
+  const [showTypeFilter, setShowTypeFilter] = useState(false);
+  const [showCategoryFilter, setShowCategoryFilter] = useState(false);
+  const dateFilterRef = useRef<HTMLDivElement>(null);
+  const typeFilterRef = useRef<HTMLDivElement>(null);
+  const categoryFilterRef = useRef<HTMLDivElement>(null);
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
@@ -482,14 +492,120 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
     fetchUsers();
   }, [user.id, user.email]);
 
+  // Close filter panels when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (dateFilterRef.current && !dateFilterRef.current.contains(event.target as Node)) {
+        // Check if click is not on the date header
+        const target = event.target as HTMLElement;
+        if (!target.closest('.filterable-header')) {
+          setShowDateFilter(false);
+        }
+      }
+      if (typeFilterRef.current && !typeFilterRef.current.contains(event.target as Node)) {
+        // Check if click is not on the type header
+        const target = event.target as HTMLElement;
+        if (!target.closest('.filterable-header')) {
+          setShowTypeFilter(false);
+        }
+      }
+      if (categoryFilterRef.current && !categoryFilterRef.current.contains(event.target as Node)) {
+        // Check if click is not on the category header
+        const target = event.target as HTMLElement;
+        if (!target.closest('.filterable-header')) {
+          setShowCategoryFilter(false);
+        }
+      }
+    };
+
+    if (showDateFilter || showTypeFilter || showCategoryFilter) {
+      document.addEventListener('mousedown', handleClickOutside);
+      return () => {
+        document.removeEventListener('mousedown', handleClickOutside);
+      };
+    }
+  }, [showDateFilter, showTypeFilter, showCategoryFilter]);
+
   const filteredPatients = patients.filter(patient => 
     patient.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
     patient.phone.includes(searchQuery) ||
     patient.email.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
-  // Filter documents by category or date
+  // Documents for the selected patient (shared with this clinic)
+  const selectedPatientDocuments = selectedPatient
+    ? sharedDocuments.filter(doc => String(doc.user_id) === selectedPatient)
+    : [];
+
+  // Get unique document types for filter dropdown
+  const uniqueTypes = Array.from(new Set(
+    sharedDocuments
+      .map(doc => {
+        if (!doc.file_type) return null;
+        // Normalize type: remove "application/" or "image/" prefix
+        return doc.file_type.replace(/^(application|image)\//, '').toUpperCase();
+      })
+      .filter((type): type is string => type !== null)
+  )).sort();
+
+  // Get unique document categories for filter dropdown
+  const uniqueCategories = Array.from(new Set(
+    sharedDocuments
+      .map(doc => doc.category)
+      .filter((category): category is string => category !== null && category.trim() !== '')
+  )).sort();
+
+  // Filter documents by category, date search, date range, and type
   const filteredDocuments = sharedDocuments.filter(doc => {
+    // Apply date range filter
+    if (dateFilterStart || dateFilterEnd) {
+      if (!doc.uploaded_at) {
+        return false; // Exclude documents without date if date filter is active
+      }
+      
+      const docDate = new Date(doc.uploaded_at);
+      if (isNaN(docDate.getTime())) {
+        return false; // Invalid date
+      }
+      
+      // Set time to start of day for comparison
+      const docDateOnly = new Date(docDate.getFullYear(), docDate.getMonth(), docDate.getDate());
+      
+      if (dateFilterStart) {
+        const startDate = new Date(dateFilterStart);
+        startDate.setHours(0, 0, 0, 0);
+        if (docDateOnly < startDate) {
+          return false;
+        }
+      }
+      
+      if (dateFilterEnd) {
+        const endDate = new Date(dateFilterEnd);
+        endDate.setHours(23, 59, 59, 999);
+        if (docDateOnly > endDate) {
+          return false;
+        }
+      }
+    }
+    
+    // Apply type filter
+    if (typeFilter) {
+      const docType = doc.file_type
+        ? doc.file_type.replace(/^(application|image)\//, '').toUpperCase()
+        : '';
+      if (docType !== typeFilter) {
+        return false;
+      }
+    }
+    
+    // Apply category filter
+    if (categoryFilter) {
+      if (!doc.category || doc.category !== categoryFilter) {
+        return false;
+      }
+    }
+    
+    // Apply text search filter (category or date search)
     if (!documentSearchQuery.trim()) {
       return true; // Show all if search is empty
     }
@@ -701,15 +817,249 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
                     </div>
                   )}
                 </div>
+                
+                {/* Date Range Filter */}
+                {showDateFilter && (
+                  <div className="filter-panel" ref={dateFilterRef}>
+                    <div className="filter-panel-header">
+                      <span>סינון לפי תאריך</span>
+                      <button 
+                        className="filter-close-btn"
+                        onClick={() => setShowDateFilter(false)}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <div className="filter-panel-content">
+                      <div className="date-range-inputs">
+                        <div className="date-input-group">
+                          <label>מתאריך:</label>
+                          <input
+                            type="date"
+                            value={dateFilterStart}
+                            onChange={(e) => setDateFilterStart(e.target.value)}
+                            className="date-filter-input"
+                          />
+                        </div>
+                        <div className="date-input-group">
+                          <label>עד תאריך:</label>
+                          <input
+                            type="date"
+                            value={dateFilterEnd}
+                            onChange={(e) => setDateFilterEnd(e.target.value)}
+                            className="date-filter-input"
+                            min={dateFilterStart || undefined}
+                          />
+                        </div>
+                      </div>
+                      <div className="filter-actions">
+                        <button
+                          className="filter-clear-btn"
+                          onClick={() => {
+                            setDateFilterStart('');
+                            setDateFilterEnd('');
+                          }}
+                        >
+                          נקה
+                        </button>
+                        <button
+                          className="filter-apply-btn"
+                          onClick={() => setShowDateFilter(false)}
+                        >
+                          החל
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+                
+                {/* Type Filter */}
+                {showTypeFilter && (
+                  <div className="filter-panel" ref={typeFilterRef}>
+                    <div className="filter-panel-header">
+                      <span>סינון לפי סוג</span>
+                      <button 
+                        className="filter-close-btn"
+                        onClick={() => setShowTypeFilter(false)}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <div className="filter-panel-content">
+                      <select
+                        value={typeFilter}
+                        onChange={(e) => setTypeFilter(e.target.value)}
+                        className="type-filter-select"
+                      >
+                        <option value="">כל הסוגים</option>
+                        {uniqueTypes.map(type => (
+                          <option key={type} value={type}>{type}</option>
+                        ))}
+                      </select>
+                      <div className="filter-actions">
+                        <button
+                          className="filter-clear-btn"
+                          onClick={() => {
+                            setTypeFilter('');
+                          }}
+                        >
+                          נקה
+                        </button>
+                        <button
+                          className="filter-apply-btn"
+                          onClick={() => setShowTypeFilter(false)}
+                        >
+                          החל
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+                
+                {/* Category Filter */}
+                {showCategoryFilter && (
+                  <div className="filter-panel" ref={categoryFilterRef}>
+                    <div className="filter-panel-header">
+                      <span>סינון לפי קטגוריה</span>
+                      <button 
+                        className="filter-close-btn"
+                        onClick={() => setShowCategoryFilter(false)}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <div className="filter-panel-content">
+                      <select
+                        value={categoryFilter}
+                        onChange={(e) => setCategoryFilter(e.target.value)}
+                        className="type-filter-select"
+                      >
+                        <option value="">כל הקטגוריות</option>
+                        {uniqueCategories.map(category => (
+                          <option key={category} value={category}>{category}</option>
+                        ))}
+                      </select>
+                      <div className="filter-actions">
+                        <button
+                          className="filter-clear-btn"
+                          onClick={() => {
+                            setCategoryFilter('');
+                          }}
+                        >
+                          נקה
+                        </button>
+                        <button
+                          className="filter-apply-btn"
+                          onClick={() => setShowCategoryFilter(false)}
+                        >
+                          החל
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+                
+                {/* Active Filters Display */}
+                {(dateFilterStart || dateFilterEnd || typeFilter || categoryFilter) && (
+                  <div className="active-filters">
+                    <span className="active-filters-label">סינונים פעילים:</span>
+                    {dateFilterStart || dateFilterEnd ? (
+                      <span className="active-filter-badge">
+                        תאריך: {
+                          dateFilterStart 
+                            ? new Date(dateFilterStart).toLocaleDateString('he-IL', {
+                                day: '2-digit',
+                                month: '2-digit',
+                                year: 'numeric'
+                              })
+                            : 'כל התאריכים'
+                        } - {
+                          dateFilterEnd
+                            ? new Date(dateFilterEnd).toLocaleDateString('he-IL', {
+                                day: '2-digit',
+                                month: '2-digit',
+                                year: 'numeric'
+                              })
+                            : 'כל התאריכים'
+                        }
+                        <button
+                          className="remove-filter-btn"
+                          onClick={() => {
+                            setDateFilterStart('');
+                            setDateFilterEnd('');
+                          }}
+                        >
+                          ✕
+                        </button>
+                      </span>
+                    ) : null}
+                    {typeFilter ? (
+                      <span className="active-filter-badge">
+                        סוג: {typeFilter}
+                        <button
+                          className="remove-filter-btn"
+                          onClick={() => setTypeFilter('')}
+                        >
+                          ✕
+                        </button>
+                      </span>
+                    ) : null}
+                    {categoryFilter ? (
+                      <span className="active-filter-badge">
+                        קטגוריה: {categoryFilter}
+                        <button
+                          className="remove-filter-btn"
+                          onClick={() => setCategoryFilter('')}
+                        >
+                          ✕
+                        </button>
+                      </span>
+                    ) : null}
+                  </div>
+                )}
+                
                 <div className="shared-documents-table-container">
                 <table className="shared-documents-table">
                   <thead>
                     <tr>
                       <th>שם מטופל</th>
                       <th>שם המסמך</th>
-                      <th>סוג</th>
-                      <th>תאריך</th>
-                      <th>קטגוריה</th>
+                      <th 
+                        className="filterable-header"
+                        onClick={() => {
+                          setShowTypeFilter(!showTypeFilter);
+                          setShowDateFilter(false);
+                          setShowCategoryFilter(false);
+                        }}
+                        style={{ cursor: 'pointer', position: 'relative' }}
+                      >
+                        סוג
+                        {typeFilter && <span className="filter-indicator">🔽</span>}
+                      </th>
+                      <th 
+                        className="filterable-header"
+                        onClick={() => {
+                          setShowDateFilter(!showDateFilter);
+                          setShowTypeFilter(false);
+                          setShowCategoryFilter(false);
+                        }}
+                        style={{ cursor: 'pointer', position: 'relative' }}
+                      >
+                        תאריך
+                        {(dateFilterStart || dateFilterEnd) && <span className="filter-indicator">🔽</span>}
+                      </th>
+                      <th 
+                        className="filterable-header"
+                        onClick={() => {
+                          setShowCategoryFilter(!showCategoryFilter);
+                          setShowDateFilter(false);
+                          setShowTypeFilter(false);
+                        }}
+                        style={{ cursor: 'pointer', position: 'relative' }}
+                      >
+                        קטגוריה
+                        {categoryFilter && <span className="filter-indicator">🔽</span>}
+                      </th>
                       <th>סיכום</th>
                       <th>הורדה</th>
                     </tr>
@@ -814,13 +1164,22 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
               <span className="admin-card-title">מסמכים של המטופל הנבחר</span>
             </div>
             <div className="patient-documents-list">
-              {selectedPatient ? (
+              {!selectedPatient ? (
+                <p className="empty-state">בחרו מטופל כדי לראות מסמכים</p>
+              ) : selectedPatientDocuments.length === 0 ? (
                 <div className="documents-empty">
                   <div className="documents-divider">─</div>
-                  <p className="empty-state">אין מסמכים להצגה</p>
+                  <p className="empty-state">אין מסמכים להצגה למטופל זה</p>
                 </div>
               ) : (
-                <p className="empty-state">בחרו מטופל כדי לראות מסמכים</p>
+                <ul className="patient-documents-items">
+                  {selectedPatientDocuments.map(doc => (
+                    <li key={doc.id} className="patient-document-item">
+                      <span className="patient-document-name">{doc.file_name}</span>
+                      <DocumentDownloadButton filePath={doc.file_path} />
+                    </li>
+                  ))}
+                </ul>
               )}
             </div>
           </div>

@@ -280,6 +280,21 @@
   letter-spacing: 0.5px;
 }
 
+.filterable-header {
+  user-select: none;
+  transition: background-color 0.2s ease;
+}
+
+.filterable-header:hover {
+  background-color: #f3f4f6;
+}
+
+.filter-indicator {
+  margin-right: 4px;
+  font-size: 12px;
+  color: #14b8a6;
+}
+
 .shared-documents-table tbody tr {
   border-bottom: 1px solid #f3f4f6;
   transition: background-color 0.15s ease;
@@ -613,6 +628,43 @@
   min-height: 200px;
 }
 
+.patient-documents-items {
+  list-style: none;
+  margin: 0;
+  padding: 0 8px 8px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.patient-document-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid #e5e7eb;
+  background-color: #f9fafb;
+  gap: 8px;
+}
+
+.patient-document-item:hover {
+  background-color: #f3f4f6;
+  border-color: #d1d5db;
+}
+
+.patient-document-name {
+  font-size: 14px;
+  color: #111827;
+  flex: 1;
+  margin-left: 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .documents-empty {
   text-align: center;
   padding: 24px;
@@ -629,6 +681,192 @@
   color: #9ca3af;
   font-size: 14px;
   margin: 0;
+}
+
+/* Filter Panel Styles */
+.filter-panel {
+  background: white;
+  border: 2px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 16px;
+  margin-bottom: 16px;
+  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+}
+
+.filter-panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.filter-panel-header span {
+  font-size: 16px;
+  font-weight: 600;
+  color: #111827;
+}
+
+.filter-close-btn {
+  background: none;
+  border: none;
+  font-size: 18px;
+  color: #6b7280;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 4px;
+  transition: background-color 0.2s;
+}
+
+.filter-close-btn:hover {
+  background-color: #f3f4f6;
+}
+
+.filter-panel-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.date-range-inputs {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.date-input-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  min-width: 200px;
+}
+
+.date-input-group label {
+  font-size: 14px;
+  font-weight: 500;
+  color: #374151;
+}
+
+.date-filter-input {
+  padding: 10px 12px;
+  border: 2px solid #e5e7eb;
+  border-radius: 6px;
+  font-size: 14px;
+  direction: rtl;
+  transition: border-color 0.2s;
+}
+
+.date-filter-input:focus {
+  outline: none;
+  border-color: #14b8a6;
+  box-shadow: 0 0 0 3px rgba(20, 184, 166, 0.1);
+}
+
+.type-filter-select {
+  padding: 10px 12px;
+  border: 2px solid #e5e7eb;
+  border-radius: 6px;
+  font-size: 14px;
+  background: white;
+  direction: rtl;
+  cursor: pointer;
+  transition: border-color 0.2s;
+}
+
+.type-filter-select:focus {
+  outline: none;
+  border-color: #14b8a6;
+  box-shadow: 0 0 0 3px rgba(20, 184, 166, 0.1);
+}
+
+.filter-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.filter-clear-btn {
+  background: #f3f4f6;
+  color: #374151;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  padding: 8px 16px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.filter-clear-btn:hover {
+  background: #e5e7eb;
+  border-color: #9ca3af;
+}
+
+.filter-apply-btn {
+  background: #14b8a6;
+  color: white;
+  border: none;
+  border-radius: 6px;
+  padding: 8px 16px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.2s;
+}
+
+.filter-apply-btn:hover {
+  background: #0d9488;
+}
+
+/* Active Filters Display */
+.active-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+  align-items: center;
+}
+
+.active-filters-label {
+  font-size: 14px;
+  font-weight: 500;
+  color: #6b7280;
+}
+
+.active-filter-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: #f0fdfa;
+  border: 1px solid #14b8a6;
+  border-radius: 6px;
+  font-size: 13px;
+  color: #065f46;
+  font-weight: 500;
+}
+
+.remove-filter-btn {
+  background: none;
+  border: none;
+  color: #065f46;
+  font-size: 14px;
+  cursor: pointer;
+  padding: 0;
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  transition: background-color 0.2s;
+}
+
+.remove-filter-btn:hover {
+  background-color: #14b8a6;
+  color: white;
 }
 
 /* Responsive Design */
