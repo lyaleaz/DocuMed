@@ -61,10 +61,10 @@ export default function UploadPage({ user, selectedClinicId, onBack, onUploadSuc
   const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (file) {
-      // Validate file size (50MB limit)
-      const maxSize = 50 * 1024 * 1024; // 50MB
+      // Validate file size (100MB limit)
+      const maxSize = 100 * 1024 * 1024; // 100MB
       if (file.size > maxSize) {
-        setUploadError('הקובץ גדול מדי. גודל מקסימלי: 50MB');
+        setUploadError('הקובץ גדול מדי. גודל מקסימלי: 100MB');
         return;
       }
       setSelectedFile(file);
@@ -76,9 +76,9 @@ export default function UploadPage({ user, selectedClinicId, onBack, onUploadSuc
     event.preventDefault();
     const file = event.dataTransfer.files?.[0];
     if (file) {
-      const maxSize = 50 * 1024 * 1024;
+      const maxSize = 100 * 1024 * 1024;
       if (file.size > maxSize) {
-        setUploadError('הקובץ גדול מדי. גודל מקסימלי: 50MB');
+        setUploadError('הקובץ גדול מדי. גודל מקסימלי: 100MB');
         return;
       }
       setSelectedFile(file);
@@ -143,7 +143,7 @@ export default function UploadPage({ user, selectedClinicId, onBack, onUploadSuc
           // Try to create the bucket (this might require admin privileges)
           const { error: createError } = await supabase.storage.createBucket('documents', {
             public: false,
-            fileSizeLimit: 52428800, // 50MB
+            fileSizeLimit: 104857600, // 100MB
           });
 
           if (createError) {
@@ -297,6 +297,7 @@ export default function UploadPage({ user, selectedClinicId, onBack, onUploadSuc
                 onChange={handleFileSelect}
                 className="upload-input-hidden"
                 accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.txt"
+                aria-label="גררו קובץ לכאן או לחצו לבחירה"
               />
               {selectedFile ? (
                 <div className="upload-file-info">
@@ -325,7 +326,10 @@ export default function UploadPage({ user, selectedClinicId, onBack, onUploadSuc
                   <div className="upload-icon-large">📤</div>
                   <div className="upload-text">גררו קובץ לכאן או לחצו לבחירה</div>
                   <div className="upload-formats">PDF, DOC, DOCX, JPG, PNG, TXT</div>
-                  <div className="upload-size">גודל מקסימלי: 50MB</div>
+                  <div className="upload-size">
+                    <span className="upload-size-label">גודל קובץ מקסימלי</span>
+                    <span className="upload-size-value">100MB</span>
+                  </div>
                 </>
               )}
             </div>
@@ -349,7 +353,9 @@ export default function UploadPage({ user, selectedClinicId, onBack, onUploadSuc
           <button
             className="upload-submit-btn"
             onClick={handleUpload}
-            disabled={!selectedFile || !selectedClinic || uploading || uploadSuccess}
+            // Allow click even when file/clinic not selected so validation
+            // messages are shown instead of silently disabling the action.
+            disabled={uploading || analyzing || uploadSuccess}
           >
             {analyzing ? 'סורק ומנתח...' : uploading ? 'מעלה...' : uploadSuccess ? 'הועלה בהצלחה!' : 'העלה מסמך'}
           </button>

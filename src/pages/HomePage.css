@@ -205,7 +205,8 @@
 /* Content Grid */
 .content-grid {
   display: grid;
-  grid-template-columns: 1.8fr 1fr;
+  /* Make the upload section (right column) wider so the upload box isn't too thin */
+  grid-template-columns: 1.5fr 1.3fr;
   gap: 24px;
 }
 
@@ -746,9 +747,26 @@
 }
 
 .upload-size {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.upload-size-label {
   font-size: 12px;
-  color: #9ca3af;
-  margin: 0;
+  color: #6b7280;
+}
+
+.upload-size-value {
+  font-size: 14px;
+  font-weight: 700;
+  color: #0f172a;
+  background: #e0f2fe;
+  border-radius: 999px;
+  padding: 4px 12px;
+  border: 1px solid #38bdf8;
 }
 
 .upload-input-hidden {

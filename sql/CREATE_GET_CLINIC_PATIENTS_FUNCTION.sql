@@ -45,3 +45,7 @@ GRANT EXECUTE ON FUNCTION public.get_clinic_patients(INTEGER) TO authenticated;
 -- SELECT * FROM get_clinic_patients(9);  -- Replace 9 with your clinic_id
 -- ============================================
 
+
+
+
+

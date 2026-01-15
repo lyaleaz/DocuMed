@@ -64,3 +64,7 @@ CREATE POLICY "Users can delete their own clinic memberships"
 -- SELECT * FROM user_clinics LIMIT 1;
 -- ============================================
 
+
+
+
+

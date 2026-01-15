@@ -10,7 +10,7 @@ SELECT
   'documents',
   'documents',
   false, -- Private bucket
-  52428800, -- 50MB limit (50 * 1024 * 1024)
+  104857600, -- 100MB limit (100 * 1024 * 1024)
   NULL -- Allow all file types
 WHERE NOT EXISTS (
   SELECT 1 FROM storage.buckets WHERE id = 'documents'

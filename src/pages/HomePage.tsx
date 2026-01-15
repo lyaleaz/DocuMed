@@ -368,9 +368,9 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
   const handleFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (file) {
-      const maxSize = 50 * 1024 * 1024; // 50MB
+      const maxSize = 100 * 1024 * 1024; // 100MB
       if (file.size > maxSize) {
-        setUploadError('הקובץ גדול מדי. גודל מקסימלי: 50MB');
+        setUploadError('הקובץ גדול מדי. גודל מקסימלי: 100MB');
         return;
       }
       setSelectedFile(file);
@@ -392,22 +392,34 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
         setDocumentAnalysis(analysis);
         // Set date if found, otherwise leave empty for user to fill
         if (analysis.document_date && analysis.document_date !== 'Not found') {
-          // Ensure date is in YYYY-MM-DD format for the date input
-          let formattedDate = analysis.document_date;
-          // If date is already in YYYY-MM-DD format, use it directly
-          if (!/^\d{4}-\d{2}-\d{2}$/.test(formattedDate)) {
-            // Try to parse and reformat
+          // Normalize detected date into strict YYYY-MM-DD format for the date input
+          const rawDate = analysis.document_date.trim();
+          let formattedDate = rawDate;
+
+          // If input looks like DD/MM/YYYY or D/M/YYYY – convert explicitly
+          const ddmmyyyyMatch = rawDate.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+          if (ddmmyyyyMatch) {
+            const day = ddmmyyyyMatch[1].padStart(2, '0');
+            const month = ddmmyyyyMatch[2].padStart(2, '0');
+            const year = ddmmyyyyMatch[3];
+            formattedDate = `${year}-${month}-${day}`; // YYYY-MM-DD
+          } else if (/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+            // Already in YYYY-MM-DD – keep as is
+            formattedDate = rawDate;
+          } else {
+            // Fallback: let JS Date try to parse and then normalize
             try {
-              const dateObj = new Date(formattedDate);
+              const dateObj = new Date(rawDate);
               if (!isNaN(dateObj.getTime())) {
                 formattedDate = dateObj.toISOString().split('T')[0];
               }
             } catch (e) {
-              console.warn('Could not parse date:', formattedDate);
+              console.warn('Could not parse date:', rawDate);
             }
           }
+
           setDocumentDate(formattedDate);
-          console.log('Document date extracted:', formattedDate);
+          console.log('Document date extracted:', formattedDate, '(raw:', rawDate, ')');
         } else {
           setDocumentDate(''); // Let user fill it manually
         }
@@ -437,9 +449,9 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
     event.preventDefault();
     const file = event.dataTransfer.files?.[0];
     if (file) {
-      const maxSize = 50 * 1024 * 1024;
+      const maxSize = 100 * 1024 * 1024;
       if (file.size > maxSize) {
-        setUploadError('הקובץ גדול מדי. גודל מקסימלי: 50MB');
+        setUploadError('הקובץ גדול מדי. גודל מקסימלי: 100MB');
         return;
       }
       setSelectedFile(file);
@@ -461,22 +473,34 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
         setDocumentAnalysis(analysis);
         // Set date if found, otherwise leave empty for user to fill
         if (analysis.document_date && analysis.document_date !== 'Not found') {
-          // Ensure date is in YYYY-MM-DD format for the date input
-          let formattedDate = analysis.document_date;
-          // If date is already in YYYY-MM-DD format, use it directly
-          if (!/^\d{4}-\d{2}-\d{2}$/.test(formattedDate)) {
-            // Try to parse and reformat
+          // Normalize detected date into strict YYYY-MM-DD format for the date input
+          const rawDate = analysis.document_date.trim();
+          let formattedDate = rawDate;
+
+          // If input looks like DD/MM/YYYY or D/M/YYYY – convert explicitly
+          const ddmmyyyyMatch = rawDate.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+          if (ddmmyyyyMatch) {
+            const day = ddmmyyyyMatch[1].padStart(2, '0');
+            const month = ddmmyyyyMatch[2].padStart(2, '0');
+            const year = ddmmyyyyMatch[3];
+            formattedDate = `${year}-${month}-${day}`; // YYYY-MM-DD
+          } else if (/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+            // Already in YYYY-MM-DD – keep as is
+            formattedDate = rawDate;
+          } else {
+            // Fallback: let JS Date try to parse and then normalize
             try {
-              const dateObj = new Date(formattedDate);
+              const dateObj = new Date(rawDate);
               if (!isNaN(dateObj.getTime())) {
                 formattedDate = dateObj.toISOString().split('T')[0];
               }
             } catch (e) {
-              console.warn('Could not parse date:', formattedDate);
+              console.warn('Could not parse date:', rawDate);
             }
           }
+
           setDocumentDate(formattedDate);
-          console.log('Document date extracted:', formattedDate);
+          console.log('Document date extracted:', formattedDate, '(raw:', rawDate, ')');
         } else {
           setDocumentDate(''); // Let user fill it manually
         }
@@ -573,7 +597,7 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
                    errorMsg.includes('unauthorized')) {
           throw new Error('שגיאת הרשאות. אנא הרצו את setup_storage_policies.sql ב-SQL Editor כדי להוסיף מדיניות Storage.');
         } else if (errorMsg.includes('file size exceeds') || errorMsg.includes('too large')) {
-          throw new Error('הקובץ גדול מדי. גודל מקסימלי: 50MB');
+          throw new Error('הקובץ גדול מדי. גודל מקסימלי: 100MB');
         } else {
           throw new Error(`שגיאה בהעלאת הקובץ: ${uploadError.message}`);
         }
@@ -1036,6 +1060,7 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
                   onChange={handleFileSelect}
                   className="upload-input-hidden"
                   accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.txt"
+                  aria-label="גררו קובץ לכאן או לחצו לבחירה"
                 />
                 {selectedFile ? (
                   <div className="upload-file-info">
@@ -1064,7 +1089,10 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
                     <div className="upload-icon-large">📤</div>
                     <div className="upload-text">גררו קובץ לכאן או לחצו לבחירה</div>
                     <div className="upload-formats">PDF, DOC, DOCX, JPG, PNG, TXT</div>
-                    <div className="upload-size">גודל מקסימלי: 50MB</div>
+                    <div className="upload-size">
+                      <span className="upload-size-label">גודל קובץ מקסימלי</span>
+                      <span className="upload-size-value">100MB</span>
+                    </div>
                   </>
                 )}
               </div>
@@ -1096,6 +1124,7 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
                           </label>
                           <input
                             type="date"
+                            lang="en-GB"
                             className="analysis-input"
                             value={documentDate}
                             onChange={(e) => setDocumentDate(e.target.value)}
@@ -1190,7 +1219,9 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
               <button
                 className="upload-submit-btn"
                 onClick={handleUpload}
-                disabled={!selectedFile || uploading || uploadSuccess}
+                // Allow clicking even when no file is selected so validation
+                // messages are shown instead of silently disabling the action.
+                disabled={uploading || uploadSuccess}
               >
                 {uploading ? 'מעלה...' : uploadSuccess ? 'הועלה בהצלחה!' : 'העלאה'}
               </button>

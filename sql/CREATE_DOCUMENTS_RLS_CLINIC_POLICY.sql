@@ -103,3 +103,7 @@ SELECT policyname, cmd, qual FROM pg_policies WHERE tablename = 'documents';
 -- 4. If you want users to also see their own documents, uncomment the optional policy above
 -- ============================================
 
+
+
+
+
