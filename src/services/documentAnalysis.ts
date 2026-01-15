@@ -7,6 +7,7 @@ export interface DocumentAnalysis {
   document_date: string; // "YYYY-MM-DD" or "Not found"
   document_type: string;
   summary: string;
+  patient_name?: string | null; // Extracted patient name from document
   structured_data?: StructuredMedicalData; // Optional structured extraction
 }
 
@@ -1138,20 +1139,53 @@ export async function analyzeDocument(
 
   // Parse structured data for medical summaries (especially Clalit documents)
   let structuredData: StructuredMedicalData | null = null;
+  let extractedPatientName: string | null = null;
+  
   if (docType === 'Medical summary' || textToAnalyze.includes('סיכום מידע רפואי') || 
       textToAnalyze.includes('כללית') || textToAnalyze.includes('Clalit')) {
     try {
       structuredData = parseClalitMedicalSummary(textToAnalyze);
+      extractedPatientName = structuredData?.patient_name || null;
       console.log('Structured data extracted:', structuredData);
     } catch (parseError) {
       console.error('Error parsing structured data:', parseError);
       // Continue without structured data
     }
   }
+  
+  // Try to extract patient name from general document text if not found in structured data
+  if (!extractedPatientName) {
+    // Look for common Hebrew patterns for patient name
+    const patientNamePatterns = [
+      /שם משפחה ופרטי[:\s]+([^\n\r]{1,50})/i,
+      /שם המטופל[:\s]+([^\n\r]{1,50})/i,
+      /פרטי המטופל[:\s]+([^\n\r]{1,50})/i,
+      /Patient Name[:\s]+([^\n\r]{1,50})/i,
+      /שם[:\s]+([^\n\r]{1,50})/i,
+    ];
+    
+    for (const pattern of patientNamePatterns) {
+      const match = textToAnalyze.match(pattern);
+      if (match && match[1]) {
+        const name = match[1].trim();
+        // Clean up the name (remove common prefixes/suffixes)
+        const cleanedName = name
+          .replace(/^[:\s-]+|[:\s-]+$/g, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (cleanedName.length > 2 && cleanedName.length < 100) {
+          extractedPatientName = cleanedName;
+          console.log('Extracted patient name from document:', extractedPatientName);
+          break;
+        }
+      }
+    }
+  }
 
   console.log('Document Analysis Results:', {
     date: foundDate,
     type: docType,
+    patientName: extractedPatientName,
     textLength: textToAnalyze.length,
     extractedText: textToAnalyze.substring(0, 100) + '...',
     hasStructuredData: structuredData !== null
@@ -1161,6 +1195,7 @@ export async function analyzeDocument(
     document_date: foundDate,
     document_type: docType,
     summary: summary,
+    patient_name: extractedPatientName || undefined,
     structured_data: structuredData || undefined,
   };
 }

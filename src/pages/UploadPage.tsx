@@ -192,8 +192,16 @@ export default function UploadPage({ user, selectedClinicId, onBack, onUploadSuc
 
       // Insert data using only columns that exist in the database
       // Schema: id, name, date-upload, type, user_id, category, summary
+      // user_id: The logged-in user who is uploading (patient uploading their own document)
+      // documents.user_id is TEXT type, so convert to string
+      // The patient name will come from users table based on this user_id (NOT from document extraction)
+      console.log('Saving document for patient upload:');
+      console.log('  - User ID (logged-in user):', user.id);
+      console.log('  - User name (from logged-in user):', user.name);
+      console.log('  - Document will be linked to this user, name will come from users table');
+      
       const insertData: any = {
-        user_id: user.id,
+        user_id: String(user.id), // Save as string since documents.user_id is TEXT
         name: `${selectedFile.name}|${filePath}`, // Store filename and path in name column
         'date-upload': documentDateToSave, // Date extracted from document content
         type: fileTypeToSave, // File type (e.g., "application/pdf", "image/png")

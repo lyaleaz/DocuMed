@@ -3,6 +3,7 @@ import './AdminHomePage.css';
 import logoImage from '../assets/logo.jpeg';
 import { supabase } from '../supabaseClient';
 import type { User } from '../types/User';
+import { processDocument } from '../services/documentAnalysis';
 
 // Component for downloading documents with signed URLs
 function DocumentDownloadButton({ filePath }: { filePath: string }) {
@@ -83,7 +84,7 @@ interface SharedDocument {
   file_path: string;
   file_type: string;
   uploaded_at: string;
-  user_id: number;
+  user_id: string | null; // UUID from document_clinics.user_id
   user_name: string;
   user_email: string;
   accepted_at: string | null;
@@ -111,6 +112,16 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
   const dateFilterRef = useRef<HTMLDivElement>(null);
   const typeFilterRef = useRef<HTMLDivElement>(null);
   const categoryFilterRef = useRef<HTMLDivElement>(null);
+  
+  // Upload state
+  const [showUploadModal, setShowUploadModal] = useState(false);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [selectedPatientForUpload, setSelectedPatientForUpload] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadSuccess, setUploadSuccess] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
@@ -120,15 +131,14 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
   };
 
   // Fetch shared documents for this clinic
-  useEffect(() => {
-    const fetchSharedDocuments = async () => {
-      try {
-        setDocumentsLoading(true);
+  const fetchSharedDocuments = async () => {
+    try {
+      setDocumentsLoading(true);
 
-        // Step 1: Find clinic ID by matching clinic user's email with clinic.email
-        let clinicId: number | null = null;
-        try {
-          console.log('🔍 Looking up clinic for email:', user.email);
+      // Step 1: Find clinic ID by matching clinic user's email with clinic.email
+      let clinicId: number | null = null;
+      try {
+        console.log('🔍 Looking up clinic for email:', user.email);
           const { data: clinicData, error: clinicError } = await supabase
             .from('clinic')
             .select('id')
@@ -137,226 +147,284 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
 
           if (clinicError) {
             console.error('❌ Error fetching clinic for shared documents:', clinicError);
-            console.error('Error details:', {
-              message: clinicError?.message,
-              code: clinicError?.code,
-              details: clinicError?.details,
-              hint: clinicError?.hint
-            });
-            setSharedDocuments([]);
-            setDocumentsLoading(false);
-            return;
-          }
-
-          if (!clinicData || !clinicData.id) {
-            console.error('❌ No clinic found for email when fetching documents:', user.email);
-            setSharedDocuments([]);
-            setDocumentsLoading(false);
-            return;
-          }
-
-          clinicId = clinicData.id;
-          console.log('✅ Found clinic ID:', clinicId, 'for email:', user.email);
-        } catch (clinicErr: any) {
-          console.error('❌ Unexpected error while resolving clinic ID:', clinicErr);
-          console.error('Error details:', {
-            message: clinicErr?.message,
-            code: clinicErr?.code,
-            details: clinicErr?.details
-          });
-          setSharedDocuments([]);
-          setDocumentsLoading(false);
-          return;
-        }
-
-        // Step 2: Fetch documents shared with this clinic from document_clinics
-        console.log('🔍 Querying document_clinics for clinic_id:', clinicId);
-        const { data: sharesData, error: sharesError } = await supabase
-          .from('document_clinics')
-          .select(`
-            id,
-            document_id,
-            accepted_at,
-            category,
-            summary
-          `)
-          .eq('clinic_id', clinicId);
-
-        if (sharesError) {
-          console.error('❌ Error fetching shared documents from document_clinics:', sharesError);
-          console.error('Error details:', {
-            message: sharesError?.message,
-            code: sharesError?.code,
-            details: sharesError?.details,
-            hint: sharesError?.hint
-          });
-          setSharedDocuments([]);
-          setDocumentsLoading(false);
-          return;
-        }
-
-        console.log('✅ Raw shares data from document_clinics:', sharesData);
-        console.log('📊 Number of shares found:', sharesData?.length || 0);
-
-        if (sharesData && sharesData.length > 0) {
-          // Get document IDs from shares and validate them
-          const rawDocumentIds = sharesData.map((share: any) => share.document_id);
-          console.log('📄 Raw document IDs from shares:', rawDocumentIds);
-          console.log('📄 Document ID types:', rawDocumentIds.map(id => typeof id));
-          
-          // Filter and validate document IDs: ensure they are numbers, not null/undefined/NaN
-          const documentIds = rawDocumentIds
-            .filter((id: any) => id != null && id !== '' && !isNaN(Number(id)))
-            .map((id: any) => Number(id))
-            .filter((id: number) => id > 0); // Ensure positive integers
-          
-          console.log('📄 Validated document IDs to fetch:', documentIds);
-          console.log('📄 Document IDs count:', documentIds.length);
-          
-          // Early return if no valid document IDs
-          if (documentIds.length === 0) {
-            console.warn('⚠️ No valid document IDs found after validation');
-            setSharedDocuments([]);
-            setDocumentsLoading(false);
-            return;
-          }
-
-          // Step 3: Fetch document details for all shared document IDs
-          // Use the actual column names from the documents table schema
-          // Schema: id, name, date-upload, type, user_id, summary, category
-          const selectColumns = 'id, name, "date-upload", type, user_id';
-          console.log('🔍 Fetching documents with query:');
-          console.log('  Table: documents');
-          console.log('  Select:', selectColumns);
-          console.log('  Filter: .in("id",', documentIds, ')');
-          
-          const { data: documentsData, error: documentsError } = await supabase
-            .from('documents')
-            .select(selectColumns)
-            .in('id', documentIds);
-
-          if (documentsError) {
-            console.error('❌ Error fetching documents:', documentsError);
-            console.error('Error details:', {
-              message: documentsError?.message,
-              code: documentsError?.code,
-              details: documentsError?.details,
-              hint: documentsError?.hint
-            });
-            setSharedDocuments([]);
-            setDocumentsLoading(false);
-            return;
-          }
-
-          console.log('✅ Documents fetched:', documentsData?.length || 0, documentsData);
-
-          // Create a map of document_id -> document
-          const documentsMap = new Map();
-          if (documentsData) {
-            documentsData.forEach((doc: any) => {
-              documentsMap.set(doc.id, doc);
-            });
-          }
-
-          // Step 4: Fetch user (patient) information for all documents
-          const userIds = [...new Set(documentsData?.map((doc: any) => doc.user_id).filter(Boolean) || [])];
-          console.log('User IDs to fetch:', userIds);
-
-          let usersMap = new Map();
-          if (userIds.length > 0) {
-            const { data: usersData, error: usersError } = await supabase
-              .from('users')
-              .select('id, name, email')
-              .in('id', userIds);
-
-            if (usersError) {
-              console.error('Error fetching users:', usersError);
-            } else if (usersData) {
-              usersMap = new Map(usersData.map((u: any) => [u.id, u]));
-              console.log('Users map:', usersMap);
-            }
-          }
-
-          const mappedDocuments: SharedDocument[] = sharesData
-            .map((share: any) => {
-              const doc = documentsMap.get(share.document_id);
-              if (!doc) {
-                console.warn('Document not found for share:', share);
-                return null;
-              }
-
-              // Parse the name field which contains "filename|storage_path" format
-              // Example: "Image20260111150332.jpg|b1dc7f09-e8d5-468b-af05-f8f30c0639fd"
-              const nameParts = (doc.name || 'Unknown').split('|');
-              const fileName = nameParts[0] || 'Unknown';
-              const filePath = nameParts[1] || `documents/${doc.id}`; // Fallback path if not in name
-
-              // Get date from date-upload column
-              let dateValue = doc['date-upload'];
-              if (dateValue) {
-                // Convert date to ISO string format
-                if (typeof dateValue === 'string' && !dateValue.includes('T')) {
-                  // If it's just a date string (YYYY-MM-DD), convert to ISO
-                  dateValue = dateValue + 'T00:00:00Z';
-                } else if (dateValue instanceof Date) {
-                  dateValue = dateValue.toISOString();
-                }
-              }
-              const uploadDate = dateValue || new Date().toISOString();
-
-              // Get file type from type column
-              const fileType = doc.type || 'unknown';
-
-              // Get user info - handle both UUID and integer user_id
-              const userId = doc.user_id;
-              const userInfo = usersMap.get(userId) || {};
-
-              return {
-                id: share.id,
-                document_id: doc.id,
-                file_name: fileName,
-                file_path: filePath,
-                file_type: fileType,
-                uploaded_at: uploadDate,
-                user_id: userId,
-                user_name: userInfo.name || 'ללא שם',
-                user_email: userInfo.email || 'ללא אימייל',
-                accepted_at: share.accepted_at || null,
-                category: share.category || null,
-                summary: share.summary || null,
-              };
-            })
-            .filter((doc: SharedDocument | null) => doc !== null) as SharedDocument[];
-
-          console.log('✅ Mapped documents:', mappedDocuments);
-          console.log('📊 Final count of mapped documents:', mappedDocuments.length);
-          
-          // Sort by uploaded_at date (newest first), handling null values
-          const sortedDocuments = mappedDocuments.sort((a, b) => {
-            const dateA = a.uploaded_at ? new Date(a.uploaded_at).getTime() : 0;
-            const dateB = b.uploaded_at ? new Date(b.uploaded_at).getTime() : 0;
-            return dateB - dateA; // Descending order (newest first)
-          });
-          
-          setSharedDocuments(sortedDocuments);
-        } else {
-          console.log('⚠️ No shared documents found in document_clinics for clinic_id:', clinicId);
-          setSharedDocuments([]);
-        }
-      } catch (err: any) {
-        console.error('❌ Error fetching shared documents:', err);
         console.error('Error details:', {
-          message: err?.message,
-          code: err?.code,
-          details: err?.details,
-          hint: err?.hint
+          message: clinicError?.message,
+          code: clinicError?.code,
+          details: clinicError?.details,
+          hint: clinicError?.hint
         });
         setSharedDocuments([]);
-      } finally {
         setDocumentsLoading(false);
+        return;
       }
-    };
 
+      if (!clinicData || !clinicData.id) {
+        console.error('❌ No clinic found for email when fetching documents:', user.email);
+        setSharedDocuments([]);
+        setDocumentsLoading(false);
+        return;
+      }
+
+      clinicId = clinicData.id;
+      console.log('✅ Found clinic ID:', clinicId, 'for email:', user.email);
+    } catch (clinicErr: any) {
+      console.error('❌ Unexpected error while resolving clinic ID:', clinicErr);
+      console.error('Error details:', {
+        message: clinicErr?.message,
+        code: clinicErr?.code,
+        details: clinicErr?.details
+      });
+      setSharedDocuments([]);
+      setDocumentsLoading(false);
+      return;
+    }
+
+    // Step 2: Fetch documents shared with this clinic from document_clinics
+    console.log('🔍 Querying document_clinics for clinic_id:', clinicId);
+    const { data: sharesData, error: sharesError } = await supabase
+      .from('document_clinics')
+      .select(`
+        id,
+        document_id,
+        user_id,
+        accepted_at,
+        category,
+        summary
+      `)
+      .eq('clinic_id', clinicId);
+
+    if (sharesError) {
+      console.error('❌ Error fetching shared documents from document_clinics:', sharesError);
+      console.error('Error details:', {
+        message: sharesError?.message,
+        code: sharesError?.code,
+        details: sharesError?.details,
+        hint: sharesError?.hint
+      });
+      setSharedDocuments([]);
+      setDocumentsLoading(false);
+      return;
+    }
+
+    console.log('✅ Raw shares data from document_clinics:', sharesData);
+    console.log('📊 Number of shares found:', sharesData?.length || 0);
+
+    if (sharesData && sharesData.length > 0) {
+      // Get document IDs from shares and validate them
+      const rawDocumentIds = sharesData.map((share: any) => share.document_id);
+      console.log('📄 Raw document IDs from shares:', rawDocumentIds);
+      console.log('📄 Document ID types:', rawDocumentIds.map(id => typeof id));
+      
+      // Filter and validate document IDs: ensure they are numbers, not null/undefined/NaN
+      const documentIds = rawDocumentIds
+        .filter((id: any) => id != null && id !== '' && !isNaN(Number(id)))
+        .map((id: any) => Number(id))
+        .filter((id: number) => id > 0); // Ensure positive integers
+      
+      console.log('📄 Validated document IDs to fetch:', documentIds);
+      console.log('📄 Document IDs count:', documentIds.length);
+      
+      // Early return if no valid document IDs
+      if (documentIds.length === 0) {
+        console.warn('⚠️ No valid document IDs found after validation');
+        setSharedDocuments([]);
+        setDocumentsLoading(false);
+        return;
+      }
+
+      // Step 3: Fetch document details for all shared document IDs
+      // Use the actual column names from the documents table schema
+      // Schema: id, name, date-upload, type, user_id, summary, category
+      const selectColumns = 'id, name, "date-upload", type, user_id';
+      console.log('🔍 Fetching documents with query:');
+      console.log('  Table: documents');
+      console.log('  Select:', selectColumns);
+      console.log('  Filter: .in("id",', documentIds, ')');
+      
+      const { data: documentsData, error: documentsError } = await supabase
+        .from('documents')
+        .select(selectColumns)
+        .in('id', documentIds);
+
+      if (documentsError) {
+        console.error('❌ Error fetching documents:', documentsError);
+        console.error('Error details:', {
+          message: documentsError?.message,
+          code: documentsError?.code,
+          details: documentsError?.details,
+          hint: documentsError?.hint
+        });
+        setSharedDocuments([]);
+        setDocumentsLoading(false);
+        return;
+      }
+
+      console.log('✅ Documents fetched:', documentsData?.length || 0, documentsData);
+
+      // Create a map of document_id -> document
+      const documentsMap = new Map();
+      if (documentsData) {
+        documentsData.forEach((doc: any) => {
+          documentsMap.set(doc.id, doc);
+        });
+      }
+
+      // Step 4: Fetch user (patient) information from document_clinics.user_id
+      // document_clinics.user_id is UUID, and users.id is UUID
+      // Collect all unique user_ids from document_clinics (not from documents)
+      const userIds = [...new Set(sharesData
+        .map((share: any) => share.user_id)
+        .filter((uid: any) => uid != null && uid !== '') // Filter out null/empty
+      )];
+      console.log('🔍 User IDs to fetch from document_clinics (UUIDs):', userIds);
+      console.log('📊 Number of unique user IDs:', userIds.length);
+
+      let usersMap = new Map<string, any>();
+      if (userIds.length > 0) {
+        const { data: usersData, error: usersError } = await supabase
+          .from('users')
+          .select('id, name, email')
+          .in('id', userIds);
+
+        if (usersError) {
+          console.error('❌ Error fetching users:', usersError);
+          console.error('Error details:', {
+            message: usersError?.message,
+            code: usersError?.code,
+            details: usersError?.details
+          });
+        } else if (usersData) {
+          // Map users by UUID (users.id is UUID)
+          usersData.forEach((u: any) => {
+            const uid = u.id; // This is a UUID from users table
+            // Map by UUID (as string for consistent lookup)
+            const uidString = String(uid);
+            usersMap.set(uidString, u);
+            // Also map by the UUID object itself if it's stored differently
+            if (uid) {
+              usersMap.set(uid, u);
+            }
+          });
+          console.log('✅ Users map created with', usersData.length, 'users');
+          console.log('📋 Available user IDs in map:', Array.from(usersMap.keys()));
+          if (usersData.length > 0) {
+            console.log('📋 Sample user:', { id: usersData[0].id, name: usersData[0].name });
+          }
+        }
+      } else {
+        console.warn('⚠️ No user IDs found in document_clinics shares');
+      }
+
+      const mappedDocuments: SharedDocument[] = sharesData
+        .map((share: any) => {
+          const doc = documentsMap.get(share.document_id);
+          if (!doc) {
+            console.warn('Document not found for share:', share);
+            return null;
+          }
+
+          // Parse the name field which contains "filename|storage_path" format
+          // Example: "Image20260111150332.jpg|b1dc7f09-e8d5-468b-af05-f8f30c0639fd"
+          const nameParts = (doc.name || 'Unknown').split('|');
+          const fileName = nameParts[0] || 'Unknown';
+          const filePath = nameParts[1] || `documents/${doc.id}`; // Fallback path if not in name
+
+          // Get date from date-upload column
+          let dateValue = doc['date-upload'];
+          if (dateValue) {
+            // Convert date to ISO string format
+            if (typeof dateValue === 'string' && !dateValue.includes('T')) {
+              // If it's just a date string (YYYY-MM-DD), convert to ISO
+              dateValue = dateValue + 'T00:00:00Z';
+            } else if (dateValue instanceof Date) {
+              dateValue = dateValue.toISOString();
+            }
+          }
+          const uploadDate = dateValue || new Date().toISOString();
+
+          // Get file type from type column
+          const fileType = doc.type || 'unknown';
+
+          // Get user info from document_clinics.user_id (UUID)
+          // document_clinics.user_id represents the selected patient when clinic uploads
+          // This is the correct source of truth for which patient the document belongs to
+          const userId = share.user_id; // This is UUID from document_clinics table
+          console.log('🔍 Looking up user for document:', {
+            documentId: doc.id,
+            shareId: share.id,
+            userId: userId,
+            userIdType: typeof userId
+          });
+          
+          // Try to get user info - userId is UUID (could be string or UUID object)
+          let userInfo: any = null;
+          if (userId) {
+            // Try as string first (most common)
+            userInfo = usersMap.get(String(userId));
+            // If not found, try the UUID directly
+            if (!userInfo) {
+              userInfo = usersMap.get(userId);
+            }
+          }
+          
+          // Log if user not found for debugging
+          if (!userInfo || Object.keys(userInfo).length === 0) {
+            console.warn('⚠️ User not found for user_id:', userId, 'Document ID:', doc.id, 'Share ID:', share.id);
+            console.warn('Available user IDs in map:', Array.from(usersMap.keys()).slice(0, 10));
+          } else {
+            console.log('✅ Found user:', userInfo.name, 'for document:', doc.id);
+          }
+          
+          // Use found user info or fallback to empty object
+          const finalUserInfo = userInfo || {};
+
+          return {
+            id: share.id,
+            document_id: doc.id,
+            file_name: fileName,
+            file_path: filePath,
+            file_type: fileType,
+            uploaded_at: uploadDate,
+            user_id: userId || null,
+            user_name: finalUserInfo.name || 'ללא שם',
+            user_email: finalUserInfo.email || 'ללא אימייל',
+            accepted_at: share.accepted_at || null,
+            category: share.category || null,
+            summary: share.summary || null,
+          };
+        })
+        .filter((doc: SharedDocument | null) => doc !== null) as SharedDocument[];
+
+      console.log('✅ Mapped documents:', mappedDocuments);
+      console.log('📊 Final count of mapped documents:', mappedDocuments.length);
+      
+      // Sort by uploaded_at date (newest first), handling null values
+      const sortedDocuments = mappedDocuments.sort((a, b) => {
+        const dateA = a.uploaded_at ? new Date(a.uploaded_at).getTime() : 0;
+        const dateB = b.uploaded_at ? new Date(b.uploaded_at).getTime() : 0;
+        return dateB - dateA; // Descending order (newest first)
+      });
+      
+      setSharedDocuments(sortedDocuments);
+    } else {
+      console.log('⚠️ No shared documents found in document_clinics for clinic_id:', clinicId);
+      setSharedDocuments([]);
+    }
+  } catch (err: any) {
+    console.error('❌ Error fetching shared documents:', err);
+    console.error('Error details:', {
+      message: err?.message,
+      code: err?.code,
+      details: err?.details,
+      hint: err?.hint
+    });
+    setSharedDocuments([]);
+  } finally {
+    setDocumentsLoading(false);
+  }
+  };
+
+  useEffect(() => {
     fetchSharedDocuments();
   }, [user.id, user.email]);
 
@@ -534,7 +602,7 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
 
   // Documents for the selected patient (shared with this clinic)
   const selectedPatientDocuments = selectedPatient
-    ? sharedDocuments.filter(doc => String(doc.user_id) === selectedPatient)
+    ? sharedDocuments.filter(doc => doc.user_id && String(doc.user_id) === selectedPatient)
     : [];
 
   // Get unique document types for filter dropdown
@@ -714,7 +782,7 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
     setSelectedPatient(patientId);
   };
 
-  const handleAcceptDocument = async (shareId: number, documentId: number) => {
+  const handleAcceptDocument = async (shareId: number, _documentId: number) => {
     try {
       setAcceptingDocuments(prev => new Set([...prev, shareId]));
       
@@ -749,6 +817,210 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
     }
   };
 
+  // Upload document handler for clinic
+  const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (file) {
+      const maxSize = 100 * 1024 * 1024; // 100MB
+      if (file.size > maxSize) {
+        setUploadError('הקובץ גדול מדי. גודל מקסימלי: 100MB');
+        return;
+      }
+      setSelectedFile(file);
+      setUploadError(null);
+    }
+  };
+
+  const handleDrop = (event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const file = event.dataTransfer.files?.[0];
+    if (file) {
+      const maxSize = 100 * 1024 * 1024;
+      if (file.size > maxSize) {
+        setUploadError('הקובץ גדול מדי. גודל מקסימלי: 100MB');
+        return;
+      }
+      setSelectedFile(file);
+      setUploadError(null);
+    }
+  };
+
+  const handleDragOver = (event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+  };
+
+  const handleUpload = async () => {
+    if (!selectedFile) {
+      setUploadError('אנא בחרו קובץ להעלאה');
+      return;
+    }
+
+    if (!selectedPatientForUpload) {
+      setUploadError('אנא בחרו מטופל');
+      return;
+    }
+
+    setUploading(true);
+    setUploadError(null);
+    setAnalyzing(true);
+
+    try {
+      // Step 1: Analyze document to extract category, patient name, and summary
+      console.log('Starting document analysis...');
+      let documentAnalysis = null;
+      try {
+        documentAnalysis = await processDocument(selectedFile);
+        console.log('Document analysis complete:', {
+          date: documentAnalysis.document_date,
+          type: documentAnalysis.document_type,
+          patientName: documentAnalysis.patient_name,
+          summaryLength: documentAnalysis.summary?.length || 0
+        });
+      } catch (analysisError: any) {
+        console.error('Error during document analysis:', analysisError);
+        console.warn('Continuing with upload despite analysis error');
+      }
+      setAnalyzing(false);
+
+      // Step 2: Get clinic ID
+      const { data: clinicData, error: clinicError } = await supabase
+        .from('clinic')
+        .select('id')
+        .eq('email', user.email)
+        .single();
+
+      if (clinicError || !clinicData) {
+        throw new Error('שגיאה במציאת המרפאה');
+      }
+
+      const clinicId = clinicData.id;
+
+      // Step 3: Generate unique file path
+      const fileExt = selectedFile.name.split('.').pop();
+      const fileName = `clinic_${clinicId}_${Date.now()}.${fileExt}`;
+      const filePath = `clinic_${clinicId}/${fileName}`;
+
+      // Step 4: Upload file to Supabase Storage
+      console.log('Uploading file to storage...');
+      const { error: uploadError } = await supabase.storage
+        .from('documents')
+        .upload(filePath, selectedFile, {
+          cacheControl: '3600',
+          upsert: false
+        });
+
+      if (uploadError) {
+        throw uploadError;
+      }
+      console.log('File uploaded to storage successfully');
+
+      // Step 5: Prepare data for database insertion
+      const documentDateToSave = documentAnalysis?.document_date && documentAnalysis.document_date !== 'Not found'
+        ? documentAnalysis.document_date
+        : null;
+
+      const fileTypeToSave = selectedFile.type || selectedFile.name.split('.').pop() || 'unknown';
+      const documentCategoryToSave = documentAnalysis?.document_type || null;
+      const summaryText = documentAnalysis?.summary || '';
+
+      // Step 6: Get selected patient info to verify
+      const selectedPatientInfo = patients.find(p => p.id === selectedPatientForUpload);
+      if (!selectedPatientInfo) {
+        throw new Error('מטופל לא נמצא. אנא בחרו מטופל מהרשימה.');
+      }
+      console.log('Selected patient for upload:', {
+        id: selectedPatientForUpload,
+        name: selectedPatientInfo.name,
+        email: selectedPatientInfo.email
+      });
+
+      // Step 7: Save document metadata to database
+      // Save the selected patient's ID - this is the user who owns the document
+      // documents.user_id is TEXT type, so convert to string
+      // This user_id will be used to display the patient name (not extracted from document)
+      const patientUserId = String(selectedPatientForUpload);
+      console.log('Saving document to database:');
+      console.log('  - Patient user_id (selected):', patientUserId);
+      console.log('  - Patient name (from selection):', selectedPatientInfo.name);
+      console.log('  - Document will be linked to this patient, name will come from users table');
+      
+      const insertData: any = {
+        user_id: patientUserId, // Save selected patient's ID as string (documents.user_id is TEXT)
+        name: `${selectedFile.name}|${filePath}`,
+        'date-upload': documentDateToSave,
+        type: fileTypeToSave,
+        category: documentCategoryToSave,
+        summary: summaryText || null,
+      };
+
+      const { data: documentData, error: dbError } = await supabase
+        .from('documents')
+        .insert(insertData)
+        .select()
+        .single();
+
+      if (dbError) {
+        console.error('Database error:', dbError);
+        throw dbError;
+      }
+      console.log('Document saved to database successfully');
+
+      // Step 8: Create document_clinics entry with category, summary, and user_id
+      if (documentData && documentData.id) {
+        // document_clinics.user_id is UUID type, matching users.id (UUID)
+        // selectedPatientForUpload is a string representation of the UUID
+        // This represents the selected patient who owns this document
+        const documentClinicsData: any = {
+          document_id: documentData.id,
+          clinic_id: clinicId,
+          user_id: selectedPatientForUpload, // UUID string - Supabase will handle conversion
+          category: documentCategoryToSave,
+          summary: summaryText || null,
+          accepted_at: new Date().toISOString(), // Auto-accept clinic's own uploads
+        };
+        
+        console.log('Creating document_clinics entry:', {
+          document_id: documentData.id,
+          clinic_id: clinicId,
+          user_id: selectedPatientForUpload,
+          patient_name: selectedPatientInfo.name
+        });
+        
+        const { error: shareError } = await supabase
+          .from('document_clinics')
+          .insert(documentClinicsData);
+
+        if (shareError) {
+          console.error('Error creating document_clinics entry:', shareError);
+          throw shareError;
+        }
+        console.log('✅ Document shared with clinic successfully, user_id set:', selectedPatientForUpload);
+      }
+
+      setUploadSuccess(true);
+      setSelectedFile(null);
+      setSelectedPatientForUpload(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+
+      // Refresh document list
+      await fetchSharedDocuments();
+
+      // Close modal after delay
+      setTimeout(() => {
+        setShowUploadModal(false);
+        setUploadSuccess(false);
+      }, 2000);
+    } catch (err: any) {
+      console.error('Upload error:', err);
+      setUploadError(err.message || 'שגיאה בהעלאת הקובץ. אנא נסו שוב.');
+    } finally {
+      setUploading(false);
+      setAnalyzing(false);
+    }
+  };
+
   return (
     <div className="admin-homepage-container" dir="rtl">
       {}
@@ -778,7 +1050,17 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
           {/* Left Side - Shared Documents Viewer */}
         <div className="admin-document-viewer">
           <div className="shared-documents-section">
-            <h2 className="shared-documents-title">מסמכים משותפים</h2>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+              <h2 className="shared-documents-title" style={{ margin: 0 }}>מסמכים משותפים</h2>
+              <button
+                className="admin-logout-btn"
+                onClick={() => setShowUploadModal(true)}
+                style={{ marginLeft: '20px', padding: '10px 20px' }}
+                title="העלה מסמך"
+              >
+                📤 העלה מסמך
+              </button>
+            </div>
             {documentsLoading ? (
               <p className="empty-state">טוען מסמכים...</p>
             ) : sharedDocuments.length === 0 ? (
@@ -1185,6 +1467,137 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
           </div>
         </div>
       </main>
+
+      {/* Upload Modal */}
+      {showUploadModal && (
+        <div className="upload-modal-overlay" onClick={() => !uploading && !analyzing && setShowUploadModal(false)}>
+          <div className="upload-modal-content" onClick={(e) => e.stopPropagation()} dir="rtl">
+            <div className="upload-modal-header">
+              <h2>העלאת מסמך רפואי</h2>
+              <button
+                className="upload-modal-close"
+                onClick={() => {
+                  if (!uploading && !analyzing) {
+                    setShowUploadModal(false);
+                    setSelectedFile(null);
+                    setSelectedPatientForUpload(null);
+                    setUploadError(null);
+                    setUploadSuccess(false);
+                    if (fileInputRef.current) {
+                      fileInputRef.current.value = '';
+                    }
+                  }
+                }}
+                disabled={uploading || analyzing}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="upload-modal-body">
+              {/* Patient Selection */}
+              <div className="upload-form-section">
+                <label className="upload-label">בחרו מטופל</label>
+                <select
+                  className="upload-select"
+                  value={selectedPatientForUpload || ''}
+                  onChange={(e) => setSelectedPatientForUpload(e.target.value)}
+                  disabled={uploading || analyzing}
+                >
+                  <option value="">-- בחרו מטופל --</option>
+                  {patients.map((patient) => (
+                    <option key={patient.id} value={patient.id}>
+                      {patient.name} - {patient.email}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* File Upload Zone */}
+              <div className="upload-form-section">
+                <label className="upload-label">בחרו קובץ להעלאה</label>
+                <div
+                  className="upload-zone"
+                  onDrop={handleDrop}
+                  onDragOver={handleDragOver}
+                  onClick={() => !uploading && !analyzing && fileInputRef.current?.click()}
+                  style={{ cursor: uploading || analyzing ? 'not-allowed' : 'pointer' }}
+                >
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    onChange={handleFileSelect}
+                    className="upload-input-hidden"
+                    accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.txt"
+                    disabled={uploading || analyzing}
+                    aria-label="גררו קובץ לכאן או לחצו לבחירה"
+                  />
+                  {selectedFile ? (
+                    <div className="upload-file-info">
+                      <span className="upload-file-icon">📄</span>
+                      <div className="upload-file-details">
+                        <div className="upload-file-name">{selectedFile.name}</div>
+                        <div className="upload-file-size">
+                          {(selectedFile.size / 1024 / 1024).toFixed(2)} MB
+                        </div>
+                      </div>
+                      <button
+                        className="upload-remove-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (!uploading && !analyzing) {
+                            setSelectedFile(null);
+                            if (fileInputRef.current) {
+                              fileInputRef.current.value = '';
+                            }
+                          }
+                        }}
+                        disabled={uploading || analyzing}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="upload-icon-large">📤</div>
+                      <div className="upload-text">גררו קובץ לכאן או לחצו לבחירה</div>
+                      <div className="upload-formats">PDF, DOC, DOCX, JPG, PNG, TXT</div>
+                      <div className="upload-size">
+                        <span className="upload-size-label">גודל קובץ מקסימלי</span>
+                        <span className="upload-size-value">100MB</span>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {/* Error Message */}
+              {uploadError && (
+                <div className="upload-error-message">
+                  {uploadError}
+                </div>
+              )}
+
+              {/* Success Message */}
+              {uploadSuccess && (
+                <div className="upload-success-message">
+                  הקובץ הועלה בהצלחה! המסמך נסרק והמידע נשמר.
+                </div>
+              )}
+
+              {/* Upload Button */}
+              <button
+                className="upload-submit-btn"
+                onClick={handleUpload}
+                disabled={uploading || analyzing || uploadSuccess || !selectedFile || !selectedPatientForUpload}
+                style={{ width: '100%', marginTop: '20px' }}
+              >
+                {analyzing ? 'סורק ומנתח...' : uploading ? 'מעלה...' : uploadSuccess ? 'הועלה בהצלחה!' : 'העלה מסמך'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
