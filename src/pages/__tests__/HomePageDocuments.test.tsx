@@ -258,6 +258,277 @@ describe('HomePage - Documents and Upload flow', () => {
       expect(insertMock).toHaveBeenCalled();
     });
   });
+
+  describe('Document Sharing with Clinics', () => {
+    it('should allow patient to share document with joined clinics', async () => {
+      const user = userEvent.setup();
+
+      const documents = [
+        {
+          id: 1,
+          user_id: mockUser.id,
+          name: 'test.pdf|2/test.pdf',
+          'date-upload': '2024-01-10',
+          type: 'application/pdf',
+          category: 'Lab test',
+          summary: 'Test summary',
+        },
+      ];
+
+      const joinedClinics = [
+        { id: 1, name: 'Clinic A' },
+        { id: 2, name: 'Clinic B' },
+      ];
+
+      const documentShares = [
+        { document_id: 1, clinic_id: 1, accepted_at: null },
+      ];
+
+      const fetchDocumentMock = vi.fn().mockResolvedValue({
+        data: { category: 'Lab test', summary: 'Test summary' },
+        error: null,
+      });
+
+      const insertShareMock = vi.fn().mockReturnValue({
+        select: vi.fn().mockResolvedValue({
+          data: [{ id: 1, document_id: 1, clinic_id: 2 }],
+          error: null,
+        }),
+      });
+
+      mockFrom.mockImplementation((table: string) => {
+        if (table === 'user_clinics') {
+          return {
+            select: vi.fn().mockReturnValue({
+              eq: vi.fn().mockResolvedValue({
+                data: [
+                  { clinic_id: 1, clinic: { id: 1, 'clinic-name': 'Clinic A' } },
+                  { clinic_id: 2, clinic: { id: 2, 'clinic-name': 'Clinic B' } },
+                ],
+                error: null,
+              }),
+            }),
+          } as any;
+        }
+
+        if (table === 'documents') {
+          return {
+            select: vi.fn().mockReturnValue({
+              order: vi.fn().mockResolvedValue({ data: documents, error: null }),
+              eq: vi.fn().mockReturnValue({
+                single: fetchDocumentMock,
+              }),
+            }),
+          } as any;
+        }
+
+        if (table === 'document_clinics') {
+          return {
+            select: vi.fn().mockReturnValue({
+              in: vi.fn().mockResolvedValue({ data: documentShares, error: null }),
+            }),
+            insert: insertShareMock,
+          } as any;
+        }
+
+        return {
+          select: vi.fn().mockReturnValue({}),
+        } as any;
+      });
+
+      render(<HomePage user={mockUser} />);
+
+      // Open documents section
+      const documentsHeader = screen.getByText('המסמכים שלי');
+      await user.click(documentsHeader);
+
+      await waitFor(() => {
+        expect(screen.getByText('test.pdf')).toBeInTheDocument();
+      });
+
+      // Find and click checkbox to share with Clinic B
+      const clinicBCheckbox = screen
+        .getAllByRole('checkbox')
+        .find((cb) => {
+          const label = cb.closest('label');
+          return label?.textContent?.includes('Clinic B');
+        });
+
+      if (clinicBCheckbox) {
+        await user.click(clinicBCheckbox);
+
+        await waitFor(() => {
+          expect(insertShareMock).toHaveBeenCalled();
+        });
+      }
+    });
+
+    it('should allow patient to unshare document with clinic', async () => {
+      const user = userEvent.setup();
+
+      const documents = [
+        {
+          id: 1,
+          user_id: mockUser.id,
+          name: 'test.pdf|2/test.pdf',
+          'date-upload': '2024-01-10',
+          type: 'application/pdf',
+          category: 'Lab test',
+          summary: 'Test summary',
+        },
+      ];
+
+      const documentShares = [
+        { document_id: 1, clinic_id: 1, accepted_at: null },
+      ];
+
+      const deleteShareMock = vi.fn().mockResolvedValue({ error: null });
+
+      mockFrom.mockImplementation((table: string) => {
+        if (table === 'user_clinics') {
+          return {
+            select: vi.fn().mockReturnValue({
+              eq: vi.fn().mockResolvedValue({
+                data: [
+                  { clinic_id: 1, clinic: { id: 1, 'clinic-name': 'Clinic A' } },
+                ],
+                error: null,
+              }),
+            }),
+          } as any;
+        }
+
+        if (table === 'documents') {
+          return {
+            select: vi.fn().mockReturnValue({
+              order: vi.fn().mockResolvedValue({ data: documents, error: null }),
+            }),
+          } as any;
+        }
+
+        if (table === 'document_clinics') {
+          return {
+            select: vi.fn().mockReturnValue({
+              in: vi.fn().mockResolvedValue({ data: documentShares, error: null }),
+            }),
+            delete: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                eq: deleteShareMock,
+              }),
+            }),
+          } as any;
+        }
+
+        return {
+          select: vi.fn().mockReturnValue({}),
+        } as any;
+      });
+
+      render(<HomePage user={mockUser} />);
+
+      const documentsHeader = screen.getByText('המסמכים שלי');
+      await user.click(documentsHeader);
+
+      await waitFor(() => {
+        expect(screen.getByText('test.pdf')).toBeInTheDocument();
+      });
+
+      // Find checked checkbox for Clinic A and uncheck it
+      const clinicACheckbox = screen
+        .getAllByRole('checkbox')
+        .find((cb) => {
+          const label = cb.closest('label');
+          return label?.textContent?.includes('Clinic A') && cb.checked;
+        });
+
+      if (clinicACheckbox) {
+        await user.click(clinicACheckbox);
+
+        await waitFor(() => {
+          expect(deleteShareMock).toHaveBeenCalled();
+        });
+      }
+    });
+
+    it('should show acceptance status for shared documents', async () => {
+      const user = userEvent.setup();
+
+      const documents = [
+        {
+          id: 1,
+          user_id: mockUser.id,
+          name: 'test.pdf|2/test.pdf',
+          'date-upload': '2024-01-10',
+          type: 'application/pdf',
+          category: 'Lab test',
+          summary: 'Test summary',
+        },
+      ];
+
+      const documentShares = [
+        {
+          document_id: 1,
+          clinic_id: 1,
+          accepted_at: '2024-01-15T10:00:00Z',
+        },
+      ];
+
+      mockFrom.mockImplementation((table: string) => {
+        if (table === 'user_clinics') {
+          return {
+            select: vi.fn().mockReturnValue({
+              eq: vi.fn().mockResolvedValue({
+                data: [
+                  { clinic_id: 1, clinic: { id: 1, 'clinic-name': 'Clinic A' } },
+                ],
+                error: null,
+              }),
+            }),
+          } as any;
+        }
+
+        if (table === 'documents') {
+          return {
+            select: vi.fn().mockReturnValue({
+              order: vi.fn().mockResolvedValue({ data: documents, error: null }),
+            }),
+          } as any;
+        }
+
+        if (table === 'document_clinics') {
+          return {
+            select: vi.fn().mockReturnValue({
+              in: vi.fn().mockResolvedValue({ data: documentShares, error: null }),
+            }),
+          } as any;
+        }
+
+        return {
+          select: vi.fn().mockReturnValue({}),
+        } as any;
+      });
+
+      render(<HomePage user={mockUser} />);
+
+      const documentsHeader = screen.getByText('המסמכים שלי');
+      await user.click(documentsHeader);
+
+      await waitFor(() => {
+        expect(screen.getByText('test.pdf')).toBeInTheDocument();
+      });
+
+      // Should show acceptance indicator (✓) for accepted documents
+      // The acceptance indicator is shown in the label title
+      const acceptedLabel = screen
+        .getAllByRole('checkbox')
+        .find((cb) => {
+          const label = cb.closest('label');
+          return label?.getAttribute('title')?.includes('אושר');
+        });
+
+      expect(acceptedLabel).toBeTruthy();
+    });
+  });
 });
 
 

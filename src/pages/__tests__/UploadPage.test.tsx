@@ -85,7 +85,10 @@ describe('UploadPage - Upload Medical Document', () => {
 
     // Wait for clinics to load
     await waitFor(() => {
-      expect(screen.getByText('מרפאה א')).toBeInTheDocument();
+      const clinicSelect = screen.getByRole('combobox') as HTMLSelectElement;
+      const options = Array.from(clinicSelect.options);
+      const clinicOption = options.find(opt => opt.textContent?.includes('מרפאה א'));
+      expect(clinicOption).toBeTruthy();
     });
 
     // Select a clinic
@@ -115,7 +118,10 @@ describe('UploadPage - Upload Medical Document', () => {
 
     // Wait for clinics to load
     await waitFor(() => {
-      expect(screen.getByText('מרפאה א')).toBeInTheDocument();
+      const clinicSelect = screen.getByRole('combobox') as HTMLSelectElement;
+      const options = Array.from(clinicSelect.options);
+      const clinicOption = options.find(opt => opt.textContent?.includes('מרפאה א'));
+      expect(clinicOption).toBeTruthy();
     });
 
     // Select a file
@@ -186,7 +192,10 @@ describe('UploadPage - Upload Medical Document', () => {
 
     // Wait for clinics to load
     await waitFor(() => {
-      expect(screen.getByText('מרפאה א')).toBeInTheDocument();
+      const clinicSelect = screen.getByRole('combobox') as HTMLSelectElement;
+      const options = Array.from(clinicSelect.options);
+      const clinicOption = options.find(opt => opt.textContent?.includes('מרפאה א'));
+      expect(clinicOption).toBeTruthy();
     });
 
     // Select a clinic

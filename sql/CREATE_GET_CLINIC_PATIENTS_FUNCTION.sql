@@ -49,3 +49,5 @@ GRANT EXECUTE ON FUNCTION public.get_clinic_patients(INTEGER) TO authenticated;
 
 
 
+
+

@@ -83,7 +83,7 @@ interface SharedDocument {
   file_name: string;
   file_path: string;
   file_type: string;
-  uploaded_at: string;
+  uploaded_at: string | Date | number; // Can be string (ISO), Date object, or timestamp
   user_id: string | null; // UUID from document_clinics.user_id
   user_name: string;
   user_email: string;
@@ -631,26 +631,42 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
         return false; // Exclude documents without date if date filter is active
       }
       
-      const docDate = new Date(doc.uploaded_at);
+      // Convert document date to Date object - handles string (ISO), timestamp, or Date
+      // uploaded_at is stored as ISO string from the database mapping
+      let docDate: Date;
+      if (doc.uploaded_at instanceof Date) {
+        docDate = doc.uploaded_at;
+      } else if (typeof doc.uploaded_at === 'string') {
+        docDate = new Date(doc.uploaded_at);
+      } else if (typeof doc.uploaded_at === 'number') {
+        docDate = new Date(doc.uploaded_at);
+      } else {
+        return false; // Invalid date type
+      }
+      
+      // Validate the date conversion
       if (isNaN(docDate.getTime())) {
         return false; // Invalid date
       }
       
-      // Set time to start of day for comparison
-      const docDateOnly = new Date(docDate.getFullYear(), docDate.getMonth(), docDate.getDate());
-      
       if (dateFilterStart) {
+        // Normalize startDate to 00:00:00.000 (start of day)
         const startDate = new Date(dateFilterStart);
         startDate.setHours(0, 0, 0, 0);
-        if (docDateOnly < startDate) {
+        // Inclusive comparison: doc date must be >= start date
+        const isAfterOrEqualStart = docDate.getTime() >= startDate.getTime();
+        if (!isAfterOrEqualStart) {
           return false;
         }
       }
       
       if (dateFilterEnd) {
+        // Normalize endDate to 23:59:59.999 (end of day)
         const endDate = new Date(dateFilterEnd);
         endDate.setHours(23, 59, 59, 999);
-        if (docDateOnly > endDate) {
+        // Inclusive comparison: doc date must be <= end date
+        const isBeforeOrEqualEnd = docDate.getTime() <= endDate.getTime();
+        if (!isBeforeOrEqualEnd) {
           return false;
         }
       }
@@ -934,12 +950,13 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
         email: selectedPatientInfo.email
       });
 
-      // Step 7: Save document metadata to database
+      // Step 7: Save document metadata to database FIRST
+      // IMPORTANT: Document MUST be saved to documents table before creating document_clinics entry
       // Save the selected patient's ID - this is the user who owns the document
       // documents.user_id is TEXT type, so convert to string
       // This user_id will be used to display the patient name (not extracted from document)
       const patientUserId = String(selectedPatientForUpload);
-      console.log('Saving document to database:');
+      console.log('Saving document to documents table:');
       console.log('  - Patient user_id (selected):', patientUserId);
       console.log('  - Patient name (from selection):', selectedPatientInfo.name);
       console.log('  - Document will be linked to this patient, name will come from users table');
@@ -953,48 +970,124 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
         summary: summaryText || null,
       };
 
+      // CRITICAL: Save to documents table first - this is the primary storage
+      // document_clinics should ONLY store the relationship, not the actual document data
+      // The actual document record MUST exist in documents table
+      console.log('🔵 STEP 1: Inserting document into documents table...');
+      console.log('Insert data:', insertData);
+      
       const { data: documentData, error: dbError } = await supabase
         .from('documents')
         .insert(insertData)
         .select()
         .single();
 
+      // CRITICAL: If there's any error, we MUST stop here and NOT proceed to document_clinics
       if (dbError) {
-        console.error('Database error:', dbError);
-        throw dbError;
+        console.error('❌ CRITICAL ERROR: Failed to save document to documents table:', dbError);
+        console.error('Error details:', {
+          message: dbError.message,
+          details: dbError.details,
+          hint: dbError.hint,
+          code: dbError.code
+        });
+        throw new Error(`שגיאה בשמירת המסמך במסד הנתונים: ${dbError.message || 'שגיאה לא ידועה'}. המסמך לא נשמר ולא יווצר קשר למרפאה.`);
       }
-      console.log('Document saved to database successfully');
+
+      // CRITICAL: Validate that document was actually saved and has an ID
+      if (!documentData) {
+        console.error('❌ CRITICAL ERROR: Document insert returned no data');
+        throw new Error('שגיאה בשמירת המסמך: המסמך לא נשמר במסד הנתונים - אין נתונים שהוחזרו');
+      }
+
+      if (!documentData.id) {
+        console.error('❌ CRITICAL ERROR: Document insert succeeded but no ID returned');
+        console.error('Document data received:', documentData);
+        throw new Error('שגיאה בשמירת המסמך: המסמך לא נשמר במסד הנתונים - אין מזהה מסמך');
+      }
+
+      const documentId = documentData.id;
+      console.log('✅ Document saved to documents table successfully, ID:', documentId);
+
+      // CRITICAL: Verify the document exists in the database before proceeding
+      // This ensures RLS policies didn't silently block the insert
+      console.log('🔵 STEP 2: Verifying document exists in documents table...');
+      const { data: verifyDocument, error: verifyError } = await supabase
+        .from('documents')
+        .select('id')
+        .eq('id', documentId)
+        .single();
+
+      if (verifyError) {
+        console.error('❌ CRITICAL ERROR: Document was inserted but cannot be verified:', verifyError);
+        console.error('This might indicate an RLS policy issue. Document ID:', documentId);
+        throw new Error(`שגיאה: לא ניתן לאמת את שמירת המסמך במסד הנתונים. ${verifyError.message || 'ייתכן שיש בעיה בהרשאות.'}`);
+      }
+
+      if (!verifyDocument || !verifyDocument.id) {
+        console.error('❌ CRITICAL ERROR: Document verification returned no data');
+        console.error('This indicates the document was not actually saved despite insert success');
+        throw new Error('שגיאה: המסמך לא נמצא במסד הנתונים לאחר ההכנסה. ייתכן שיש בעיה בהרשאות (RLS).');
+      }
+
+      console.log('✅ Document verified in documents table (ID: ' + verifyDocument.id + '), proceeding to create clinic relationship');
 
       // Step 8: Create document_clinics entry with category, summary, and user_id
-      if (documentData && documentData.id) {
-        // document_clinics.user_id is UUID type, matching users.id (UUID)
-        // selectedPatientForUpload is a string representation of the UUID
-        // This represents the selected patient who owns this document
-        const documentClinicsData: any = {
-          document_id: documentData.id,
-          clinic_id: clinicId,
-          user_id: selectedPatientForUpload, // UUID string - Supabase will handle conversion
-          category: documentCategoryToSave,
-          summary: summaryText || null,
-          accepted_at: new Date().toISOString(), // Auto-accept clinic's own uploads
-        };
-        
-        console.log('Creating document_clinics entry:', {
-          document_id: documentData.id,
-          clinic_id: clinicId,
-          user_id: selectedPatientForUpload,
-          patient_name: selectedPatientInfo.name
-        });
-        
-        const { error: shareError } = await supabase
-          .from('document_clinics')
-          .insert(documentClinicsData);
+      // This is a secondary relationship table - document must exist in documents table first
+      // document_clinics ONLY stores the relationship between document and clinic
+      // CRITICAL: We use the verified document ID to ensure the document actually exists
+      const verifiedDocumentId = verifyDocument.id;
+      
+      if (!verifiedDocumentId) {
+        console.error('❌ CRITICAL ERROR: No verified document ID available');
+        throw new Error('שגיאה: לא ניתן ליצור קשר למרפאה - המסמך לא אומת במסד הנתונים');
+      }
 
-        if (shareError) {
-          console.error('Error creating document_clinics entry:', shareError);
-          throw shareError;
-        }
-        console.log('✅ Document shared with clinic successfully, user_id set:', selectedPatientForUpload);
+      console.log('🔵 STEP 3: Creating document_clinics relationship entry...');
+      console.log('Using verified document ID:', verifiedDocumentId);
+      
+      // document_clinics.user_id is UUID type, matching users.id (UUID)
+      // selectedPatientForUpload is a string representation of the UUID
+      // This represents the selected patient who owns this document
+      const documentClinicsData: any = {
+        document_id: verifiedDocumentId, // Use verified ID to ensure document exists
+        clinic_id: clinicId,
+        user_id: selectedPatientForUpload, // UUID string - Supabase will handle conversion
+        category: documentCategoryToSave,
+        summary: summaryText || null,
+        accepted_at: new Date().toISOString(), // Auto-accept clinic's own uploads
+      };
+      
+      console.log('Creating document_clinics entry:', {
+        document_id: verifiedDocumentId,
+        clinic_id: clinicId,
+        user_id: selectedPatientForUpload,
+        patient_name: selectedPatientInfo.name
+      });
+      
+      // Only insert into document_clinics if document exists in documents table
+      // document_clinics is ONLY for storing the relationship, not the document itself
+      const { error: shareError } = await supabase
+        .from('document_clinics')
+        .insert(documentClinicsData);
+
+      if (shareError) {
+        // Document is already saved in documents table, so this is a warning, not a critical error
+        // The document exists in documents table (primary storage), which is the most important part
+        console.error('⚠️ WARNING: Document saved to documents table, but failed to link to clinic:', shareError);
+        console.error('Share error details:', {
+          message: shareError.message,
+          details: shareError.details,
+          hint: shareError.hint,
+          code: shareError.code
+        });
+        // Don't throw - document is still saved in documents table which is the primary storage
+        // User can still access the document, it just won't appear in clinic's shared documents view
+        console.log('✅ Document is saved in documents table (ID: ' + verifiedDocumentId + ') but clinic link failed');
+        // Note: The document_clinics insert failure does NOT affect the document in documents table
+      } else {
+        console.log('✅ Document relationship created in document_clinics table successfully');
+        console.log('✅ Document exists in documents table (ID: ' + verifiedDocumentId + ') and is linked to clinic');
       }
 
       setUploadSuccess(true);
@@ -1403,7 +1496,6 @@ export default function AdminHomePage({ user, onLogout }: AdminHomePageProps) {
               <span className="admin-card-title">מטופלים ({filteredPatients.length})</span>
             </div>
             <div className="patient-search-section">
-              <button className="add-patient-btn">👤+</button>
               <div className="search-input-wrapper">
                 <span className="search-icon">🔍</span>
                 <input
