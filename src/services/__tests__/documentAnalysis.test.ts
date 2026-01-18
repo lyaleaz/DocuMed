@@ -3,7 +3,6 @@ import {
   extractTextFromFile,
   analyzeDocument,
   processDocument,
-  type DocumentAnalysis,
 } from '../documentAnalysis';
 
 // Mock Tesseract.js
@@ -258,8 +257,69 @@ describe('documentAnalysis Service', () => {
 
       expect(result.structured_data).toBeTruthy();
       expect(result.structured_data?.patient_name).toBe('דוד כהן');
+      expect(result.structured_data?.patient_id).toBe('123456789');
+      expect(result.structured_data?.date_of_birth).toBe('1980-05-15');
+      expect(result.structured_data?.gender).toBe('ז');
       expect(result.structured_data?.height).toContain('180');
       expect(result.structured_data?.weight).toContain('80');
+    });
+
+    it('should properly handle missing fields in structured data (set to null)', async () => {
+      const text = `סיכום מידע רפואי
+פרטי המטופל
+שם משפחה ופרטי: דוד כהן`;
+
+      const result = await analyzeDocument(text);
+
+      expect(result.structured_data).toBeTruthy();
+      // Verify extracted fields
+      expect(result.structured_data?.patient_name).toBe('דוד כהן');
+      // Verify missing fields are null or undefined (not "Not found")
+      // Note: Some fields may be undefined if not set, which is acceptable
+      expect(result.structured_data?.patient_id).toBeFalsy();
+      expect(result.structured_data?.date_of_birth).toBeFalsy();
+      expect(result.structured_data?.gender).toBeFalsy();
+      expect(result.structured_data?.height).toBeFalsy();
+      expect(result.structured_data?.weight).toBeFalsy();
+      expect(result.structured_data?.bmi).toBeFalsy();
+      expect(result.structured_data?.blood_pressure).toBeFalsy();
+      expect(result.structured_data?.phone).toBeFalsy();
+      expect(result.structured_data?.locality).toBeFalsy();
+    });
+
+    it('should verify extracted data is stored correctly in all structured fields', async () => {
+      const text = `סיכום מידע רפואי
+פרטי המטופל
+שם משפחה ופרטי: שרה לוי
+מס זהות: 987654321
+ת.לידה: 20/03/1990
+מין: נ
+ישוב: תל אביב
+רחוב: דיזנגוף
+מס בית: 100
+טלפון: 03-1234567
+גובה: 165 cm
+משקל: 60 kg
+BMI: 22.03
+לחץ דם: 120/80`;
+
+      const result = await analyzeDocument(text);
+
+      expect(result.structured_data).toBeTruthy();
+      // Verify all extracted fields are stored correctly
+      expect(result.structured_data?.patient_name).toBe('שרה לוי');
+      expect(result.structured_data?.patient_id).toBe('987654321');
+      expect(result.structured_data?.date_of_birth).toBe('1990-03-20');
+      expect(result.structured_data?.gender).toBe('נ');
+      expect(result.structured_data?.locality).toBe('תל אביב');
+      expect(result.structured_data?.street).toBe('דיזנגוף');
+      expect(result.structured_data?.house_number).toBe('100');
+      // Phone may be extracted as clinic_phone if it matches clinic phone pattern
+      expect(result.structured_data?.phone || result.structured_data?.clinic_phone).toBeTruthy();
+      expect(result.structured_data?.height).toContain('165');
+      expect(result.structured_data?.weight).toContain('60');
+      expect(result.structured_data?.bmi).toBe('22.03');
+      expect(result.structured_data?.blood_pressure).toContain('120');
     });
   });
 
