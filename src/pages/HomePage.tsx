@@ -6,46 +6,50 @@ import type { DocumentWithClinic } from '../types/Document';
 import { supabase } from '../supabaseClient';
 import { processDocument, type DocumentAnalysis } from '../services/documentAnalysis';
 
+// Helper function to get signed URL from Supabase storage
+async function getSignedUrl(filePath: string): Promise<string> {
+  try {
+    // Try to get signed URL (for private buckets)
+    const { data, error } = await supabase.storage
+      .from('documents')
+      .createSignedUrl(filePath, 3600); // 1 hour expiry
+
+    if (error) {
+      // Fallback to public URL if signed URL fails
+      const { data: publicData } = supabase.storage
+        .from('documents')
+        .getPublicUrl(filePath);
+      return publicData.publicUrl;
+    } else {
+      return data.signedUrl;
+    }
+  } catch (err) {
+    console.error('Error getting URL:', err);
+    // Fallback to public URL
+    const { data: publicData } = supabase.storage
+      .from('documents')
+      .getPublicUrl(filePath);
+    return publicData.publicUrl;
+  }
+}
+
 // Component for downloading documents with signed URLs
 function DocumentDownloadButton({ filePath }: { filePath: string }) {
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const getDownloadUrl = async () => {
-      try {
-        // Try to get signed URL (for private buckets)
-        const { data, error } = await supabase.storage
-          .from('documents')
-          .createSignedUrl(filePath, 3600); // 1 hour expiry
-
-        if (error) {
-          // Fallback to public URL if signed URL fails
-          const { data: publicData } = supabase.storage
-            .from('documents')
-            .getPublicUrl(filePath);
-          setDownloadUrl(publicData.publicUrl);
-        } else {
-          setDownloadUrl(data.signedUrl);
-        }
-      } catch (err) {
-        console.error('Error getting download URL:', err);
-        // Fallback to public URL
-        const { data: publicData } = supabase.storage
-          .from('documents')
-          .getPublicUrl(filePath);
-        setDownloadUrl(publicData.publicUrl);
-      } finally {
-        setLoading(false);
-      }
+    const loadUrl = async () => {
+      const url = await getSignedUrl(filePath);
+      setDownloadUrl(url);
+      setLoading(false);
     };
-
-    getDownloadUrl();
+    loadUrl();
   }, [filePath]);
 
   if (loading || !downloadUrl) {
     return (
-      <button className="document-download-btn" disabled>
+      <button className="document-action-btn download-btn" disabled>
         ⏳
       </button>
     );
@@ -54,12 +58,13 @@ function DocumentDownloadButton({ filePath }: { filePath: string }) {
   return (
     <a
       href={downloadUrl}
+      download
       target="_blank"
       rel="noopener noreferrer"
-      className="document-download-btn"
+      className="document-action-btn download-btn"
       title="הורדה"
     >
-      ⬇️
+      ⬇️ הורדה
     </a>
   );
 }
@@ -91,6 +96,18 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
   const [documentClinicAccepted, setDocumentClinicAccepted] = useState<Map<number, Map<number | string, boolean>>>(new Map());
   const [savingShares, setSavingShares] = useState<Set<number>>(new Set());
   const fileInputRef = useRef<HTMLInputElement>(null);
+  
+  // Filter states for documents
+  const [categoryFilter, setCategoryFilter] = useState<string>('');
+  const [documentSearchQuery, setDocumentSearchQuery] = useState<string>('');
+  const [dateFilterStart, setDateFilterStart] = useState<string>('');
+  const [dateFilterEnd, setDateFilterEnd] = useState<string>('');
+  const [selectedClinicFilter, setSelectedClinicFilter] = useState<number | string | null>(null);
+  
+  // Document viewer state
+  const [viewingDocument, setViewingDocument] = useState<{ filePath: string; fileName: string; fileType: string } | null>(null);
+  const [viewerUrl, setViewerUrl] = useState<string | null>(null);
+  const [viewerLoading, setViewerLoading] = useState(false);
 
   useEffect(() => {
     // Auto-hide notification after 5 seconds
@@ -774,269 +791,389 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
               className="documents-header"
               onClick={() => setShowDocuments(!showDocuments)}
             >
-              <span className="documents-icon">📁</span>
+              <span className={`documents-chevron ${showDocuments ? 'open' : ''}`}>▲</span>
+              <span className="documents-icon">📄</span>
               <span className="documents-title">המסמכים שלי</span>
-              <span className={`documents-chevron ${showDocuments ? 'open' : ''}`}>▼</span>
             </div>
             {showDocuments && (
               <div className="documents-list">
-                {documentsLoading ? (
-                  <p className="empty-state">טוען מסמכים...</p>
-                ) : documents.length === 0 ? (
-                  <p className="empty-state">אין מסמכים להצגה</p>
-                ) : (
-                  <div className="documents-table-container">
-                    <table className="documents-table">
-                      <thead>
-                        <tr>
-                          <th className="table-header-name">שם המסמך</th>
-                          <th className="table-header-type">סוג</th>
-                          <th className="table-header-date">תאריך</th>
-                          <th className="table-header-category">קטגוריה</th>
-                          <th className="table-header-summary">סיכום</th>
-                          <th className="table-header-share">שתף עם מרפאות</th>
-                          <th className="table-header-download">הורדה</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {documents.map((doc) => {
-                          try {
-                            // Extract file extension and format it
-                            let fileExtension = 'FILE';
-                            if (doc?.file_type && typeof doc.file_type === 'string') {
-                              // Handle MIME types like "application/pdf" or "image/png"
-                              if (doc.file_type.includes('/')) {
-                                const mimePart = doc.file_type.split('/')[1];
-                                if (mimePart) {
-                                  // Handle cases like "vnd.openxmlformats-officedocument.wordprocessingml.document"
-                                  if (mimePart.includes('.')) {
-                                    fileExtension = mimePart.split('.')[0].toUpperCase();
-                                  } else {
-                                    fileExtension = mimePart.toUpperCase();
-                                  }
-                                }
-                              } else {
-                                // Already an extension like "pdf" or "png"
-                                fileExtension = doc.file_type.toUpperCase();
-                              }
-                            } else if (doc?.file_name && typeof doc.file_name === 'string') {
-                              // Fallback to filename extension
-                              const ext = doc.file_name.split('.').pop();
-                              fileExtension = ext ? ext.toUpperCase() : 'FILE';
-                            }
-                            
-                            // Format date
-                            let formattedDate = 'לא זמין';
-                            try {
-                              if (doc?.uploaded_at) {
-                                const date = new Date(doc.uploaded_at);
-                                if (!isNaN(date.getTime())) {
-                                  formattedDate = date.toLocaleDateString('he-IL', {
-                                    day: '2-digit',
-                                    month: '2-digit',
-                                    year: 'numeric'
-                                  });
-                                }
-                              }
-                            } catch (dateError) {
-                              console.warn('Error formatting date:', dateError);
-                            }
-                            
-                            // Check if file path is valid for download
-                            const canDownload = doc?.file_path && typeof doc.file_path === 'string' &&
-                              (doc.file_path.startsWith(`${user.id}/`) || doc.file_path.includes('/'));
-                            
-                            // Get clinics this document is shared with
-                            const documentSharedClinics = documentClinicShares.get(doc.id) || new Set<number | string>();
-                            const documentAcceptedStatus = documentClinicAccepted.get(doc.id) || new Map<number | string, boolean>();
-                            const isSaving = savingShares.has(doc.id);
-                          
-                          return (
-                            <tr key={doc.id} className="document-table-row">
-                              <td className="table-cell-name">
-                                <div className="document-name-cell">
-                                  <span className="document-icon-small">📄</span>
-                                  <span className="document-name-text">{doc.file_name}</span>
-                                </div>
-                              </td>
-                              <td className="table-cell-type">
-                                <span className="file-type-badge">{fileExtension}</span>
-                              </td>
-                              <td className="table-cell-date">{formattedDate}</td>
-                              <td className="table-cell-category">
-                                {doc.category ? (
-                                  <span className="category-badge" title={doc.category}>
-                                    {doc.category}
-                                  </span>
-                                ) : (
-                                  <span className="category-empty">—</span>
-                                )}
-                              </td>
-                              <td className="table-cell-summary">
-                                {doc.summary ? (
-                                  <span className="summary-text" title={doc.summary}>
-                                    {doc.summary.length > 50 ? `${doc.summary.substring(0, 50)}...` : doc.summary}
-                                  </span>
-                                ) : (
-                                  <span className="summary-empty">—</span>
-                                )}
-                              </td>
-                              <td className="table-cell-share">
-                                {joinedClinics.length > 0 ? (
-                                  <div className="document-clinic-selection">
-                                    {/* Selected Clinics List */}
-                                    {documentSharedClinics.size > 0 && (
-                                      <div className="document-clinic-selected-section">
-                                        <div className="document-clinic-section-title">נבחרו ({documentSharedClinics.size})</div>
-                                        <div className="document-clinic-checkboxes selected">
-                                          {joinedClinics
-                                            .filter(clinic => documentSharedClinics.has(clinic.id))
-                                            .map((clinic) => {
-                                              const isAccepted = documentAcceptedStatus.get(clinic.id) || false;
-                                              return (
-                                                <label 
-                                                  key={clinic.id} 
-                                                  className="document-clinic-checkbox-label checked"
-                                                  title={isSaving ? 'שומר...' : isAccepted ? 'אושר על ידי המרפאה' : 'הסר שיתוף'}
-                                                >
-                                                  <input
-                                                    type="checkbox"
-                                                    checked={true}
-                                                    disabled={isSaving}
-                                                    onChange={async () => {
-                                                      const shouldShare = false;
-                                                      
-                                                      // Update local state immediately
-                                                      const newSharedClinics = new Set(documentSharedClinics);
-                                                      newSharedClinics.delete(clinic.id);
-                                                      
-                                                      const newSharesMap = new Map(documentClinicShares);
-                                                      newSharesMap.set(doc.id, newSharedClinics);
-                                                      setDocumentClinicShares(newSharesMap);
-                                                      
-                                                      // Remove from accepted map
-                                                      const newAcceptedMap = new Map(documentClinicAccepted);
-                                                      const docAccepted = new Map(newAcceptedMap.get(doc.id) || new Map());
-                                                      docAccepted.delete(clinic.id);
-                                                      newAcceptedMap.set(doc.id, docAccepted);
-                                                      setDocumentClinicAccepted(newAcceptedMap);
-                                                      
-                                                      // Save to database
-                                                      setSavingShares(prev => new Set([...prev, doc.id]));
-                                                      await handleDocumentClinicShare(doc.id, clinic.id, shouldShare);
-                                                      setSavingShares(prev => {
-                                                        const newSet = new Set(prev);
-                                                        newSet.delete(doc.id);
-                                                        return newSet;
-                                                      });
-                                                    }}
-                                                    className="document-clinic-checkbox-input"
-                                                  />
-                                                  <span className="document-clinic-checkbox-text">
-                                                    {clinic.name}
-                                                    {isAccepted && (
-                                                      <span className="accepted-indicator" title="אושר על ידי המרפאה">
-                                                        ✓
-                                                      </span>
-                                                    )}
-                                                  </span>
-                                                </label>
-                                              );
-                                            })}
-                                        </div>
-                                      </div>
-                                    )}
-                                    
-                                    {/* Available Clinics List */}
-                                    {joinedClinics.filter(clinic => !documentSharedClinics.has(clinic.id)).length > 0 && (
-                                      <div className="document-clinic-available-section">
-                                        <div className="document-clinic-section-title">זמין</div>
-                                        <div className="document-clinic-checkboxes available">
-                                          {joinedClinics
-                                            .filter(clinic => !documentSharedClinics.has(clinic.id))
-                                            .map((clinic) => (
-                                              <label 
-                                                key={clinic.id} 
-                                                className="document-clinic-checkbox-label"
-                                                title={isSaving ? 'שומר...' : 'שתף עם מרפאה זו'}
-                                              >
-                                                <input
-                                                  type="checkbox"
-                                                  checked={false}
-                                                  disabled={isSaving}
-                                                  onChange={async () => {
-                                                    const shouldShare = true;
-                                                    
-                                                    // Update local state immediately
-                                                    const newSharedClinics = new Set(documentSharedClinics);
-                                                    newSharedClinics.add(clinic.id);
-                                                    
-                                                    const newSharesMap = new Map(documentClinicShares);
-                                                    newSharesMap.set(doc.id, newSharedClinics);
-                                                    setDocumentClinicShares(newSharesMap);
-                                                    
-                                                    // Remove from accepted map
-                                                    const newAcceptedMap = new Map(documentClinicAccepted);
-                                                    const docAccepted = new Map(newAcceptedMap.get(doc.id) || new Map());
-                                                    docAccepted.delete(clinic.id);
-                                                    newAcceptedMap.set(doc.id, docAccepted);
-                                                    setDocumentClinicAccepted(newAcceptedMap);
-                                                    
-                                                    // Save to database
-                                                    setSavingShares(prev => new Set([...prev, doc.id]));
-                                                    await handleDocumentClinicShare(doc.id, clinic.id, shouldShare);
-                                                    setSavingShares(prev => {
-                                                      const newSet = new Set(prev);
-                                                      newSet.delete(doc.id);
-                                                      return newSet;
-                                                    });
-                                                  }}
-                                                  className="document-clinic-checkbox-input"
-                                                />
-                                                <span className="document-clinic-checkbox-text">
-                                                  {clinic.name}
-                                                </span>
-                                              </label>
-                                            ))}
-                                        </div>
-                                      </div>
-                                    )}
-                                    
-                                    {isSaving && (
-                                      <div className="document-clinic-saving">שומר...</div>
-                                    )}
-                                  </div>
-                                ) : (
-                                  <span className="no-clinics-message">אין מרפאות</span>
-                                )}
-                              </td>
-                              <td className="table-cell-download">
-                                {canDownload ? (
-                                  <DocumentDownloadButton filePath={doc.file_path} />
-                                ) : (
-                                  <span className="document-download-btn-disabled" title="קובץ ישן - אין קישור להורדה">
-                                    ⬇️
-                                  </span>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                          } catch (error) {
-                            console.error('Error rendering document:', error, doc);
-                            // Return a safe fallback row
-                            return (
-                              <tr key={doc?.id || 'error'} className="document-table-row">
-                                <td colSpan={7} className="table-cell-name" style={{ color: '#ef4444', padding: '12px' }}>
-                                  שגיאה בטעינת המסמך: {doc?.file_name || 'לא ידוע'}
-                                </td>
-                              </tr>
-                            );
-                          }
-                        })}
-                      </tbody>
-                    </table>
+                {/* Clinic Selection */}
+                {joinedClinics.length > 0 && (
+                  <div className="clinic-selection-section">
+                    <label className="clinic-selection-label">בחרו מרפאה:</label>
+                    <select
+                      className="clinic-selection-dropdown"
+                      value={selectedClinicFilter || ''}
+                      onChange={(e) => setSelectedClinicFilter(e.target.value ? Number(e.target.value) : null)}
+                    >
+                      <option value="">כל המרפאות</option>
+                      {joinedClinics.map((clinic) => (
+                        <option key={clinic.id} value={clinic.id}>
+                          {clinic.name}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 )}
+
+                {/* Filters Section */}
+                {(() => {
+                  // Get unique categories for filter dropdown
+                  const uniqueCategories = Array.from(new Set(
+                    documents
+                      .map(doc => doc.category)
+                      .filter((category): category is string => category !== null && category.trim() !== '')
+                  )).sort();
+
+                  // Filter documents
+                  const filteredDocs = documents.filter(doc => {
+                    // Apply clinic filter
+                    if (selectedClinicFilter) {
+                      const docSharedClinics = documentClinicShares.get(doc.id) || new Set();
+                      if (!docSharedClinics.has(selectedClinicFilter)) {
+                        return false;
+                      }
+                    }
+                    
+                    // Apply category filter
+                    if (categoryFilter && doc.category !== categoryFilter) {
+                      return false;
+                    }
+                    
+                    // Apply search filter - search by document name only
+                    if (documentSearchQuery) {
+                      const searchLower = documentSearchQuery.toLowerCase().trim();
+                      if (!doc.file_name.toLowerCase().includes(searchLower)) {
+                        return false;
+                      }
+                    }
+                    
+                    // Apply date range filter
+                    if (dateFilterStart || dateFilterEnd) {
+                      if (!doc.uploaded_at) return false;
+                      const docDate = new Date(doc.uploaded_at);
+                      if (dateFilterStart && docDate < new Date(dateFilterStart)) return false;
+                      if (dateFilterEnd) {
+                        const endDate = new Date(dateFilterEnd);
+                        endDate.setHours(23, 59, 59, 999);
+                        if (docDate > endDate) return false;
+                      }
+                    }
+                    
+                    return true;
+                  });
+
+                  return (
+                    <>
+                      <div className="documents-filters-section">
+                        <div className="filters-row">
+                          <div className="category-filter-wrapper">
+                            <select
+                              className="category-filter-dropdown"
+                              value={categoryFilter}
+                              onChange={(e) => setCategoryFilter(e.target.value)}
+                            >
+                              <option value="">כל הקטגוריות</option>
+                              {uniqueCategories.map(category => (
+                                <option key={category} value={category}>{category}</option>
+                              ))}
+                            </select>
+                            <span className="filter-icon">🔽</span>
+                          </div>
+                          
+                          <div className="document-search-wrapper">
+                            <input
+                              type="text"
+                              className="document-search-input-new"
+                              placeholder="חיפוש מסמכים..."
+                              value={documentSearchQuery}
+                              onChange={(e) => setDocumentSearchQuery(e.target.value)}
+                            />
+                            <span className="search-icon-new">🔍</span>
+                          </div>
+                        </div>
+                        
+                        <div className="date-filters-row">
+                          <div className="date-filter-item">
+                            <label className="date-filter-label">מתאריך:</label>
+                            <input
+                              type="date"
+                              className="date-picker-input"
+                              value={dateFilterStart}
+                              onChange={(e) => setDateFilterStart(e.target.value)}
+                            />
+                          </div>
+                          <div className="date-filter-item">
+                            <label className="date-filter-label">עד תאריך:</label>
+                            <input
+                              type="date"
+                              className="date-picker-input"
+                              value={dateFilterEnd}
+                              onChange={(e) => setDateFilterEnd(e.target.value)}
+                              min={dateFilterStart || undefined}
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Current Date Display */}
+                      <div className="current-date-display">
+                        {new Date().toLocaleDateString('he-IL', {
+                          weekday: 'long',
+                          day: 'numeric',
+                          month: 'long',
+                          year: 'numeric'
+                        })}
+                      </div>
+
+                      {/* Documents Cards */}
+                      {documentsLoading ? (
+                        <p className="empty-state">טוען מסמכים...</p>
+                      ) : filteredDocs.length === 0 ? (
+                        <p className="empty-state">אין מסמכים להצגה</p>
+                      ) : (
+                        <div className="documents-cards-container">
+                          {filteredDocs.map((doc) => {
+                            try {
+                              // Extract file extension and format it
+                              let fileExtension = 'FILE';
+                              if (doc?.file_type && typeof doc.file_type === 'string') {
+                                if (doc.file_type.includes('/')) {
+                                  const mimePart = doc.file_type.split('/')[1];
+                                  if (mimePart) {
+                                    if (mimePart.includes('.')) {
+                                      fileExtension = mimePart.split('.')[0].toUpperCase();
+                                    } else {
+                                      fileExtension = mimePart.toUpperCase();
+                                    }
+                                  }
+                                } else {
+                                  fileExtension = doc.file_type.toUpperCase();
+                                }
+                              } else if (doc?.file_name && typeof doc.file_name === 'string') {
+                                const ext = doc.file_name.split('.').pop();
+                                fileExtension = ext ? ext.toUpperCase() : 'FILE';
+                              }
+                              
+                              // Format date
+                              let formattedDate = 'לא זמין';
+                              try {
+                                if (doc?.uploaded_at) {
+                                  const date = new Date(doc.uploaded_at);
+                                  if (!isNaN(date.getTime())) {
+                                    formattedDate = date.toLocaleDateString('he-IL', {
+                                      day: '2-digit',
+                                      month: '2-digit',
+                                      year: 'numeric'
+                                    });
+                                  }
+                                }
+                              } catch (dateError) {
+                                console.warn('Error formatting date:', dateError);
+                              }
+                              
+                              // Check if file path is valid for download
+                              const canDownload = doc?.file_path && typeof doc.file_path === 'string' &&
+                                (doc.file_path.startsWith(`${user.id}/`) || doc.file_path.includes('/'));
+                              
+                              // Get clinics this document is shared with
+                              const documentSharedClinics = documentClinicShares.get(doc.id) || new Set<number | string>();
+                              const documentAcceptedStatus = documentClinicAccepted.get(doc.id) || new Map<number | string, boolean>();
+                              const isSaving = savingShares.has(doc.id);
+                              
+                              return (
+                                <div key={doc.id} className="document-card">
+                                  {doc.category && (
+                                    <div className="document-category-tag">{doc.category}</div>
+                                  )}
+                                  <div className="document-card-content">
+                                    <div className="document-card-header">
+                                      <span className="document-icon-card">📄</span>
+                                      <div className="document-card-info">
+                                        <div className="document-card-name">{doc.file_name}</div>
+                                        <div className="document-card-meta">
+                                          <span className="document-type-badge">{fileExtension}</span>
+                                          <span className="document-date-display">
+                                            <span className="calendar-icon">📅</span>
+                                            {formattedDate}
+                                          </span>
+                                        </div>
+                                      </div>
+                                    </div>
+                                    
+                                    {/* Share with Clinics Section */}
+                                    {joinedClinics.length > 0 && (
+                                      <div className="document-clinic-selection">
+                                        {/* Selected Clinics List */}
+                                        {documentSharedClinics.size > 0 && (
+                                          <div className="document-clinic-selected-section">
+                                            <div className="document-clinic-section-title">נבחרו ({documentSharedClinics.size})</div>
+                                            <div className="document-clinic-checkboxes selected">
+                                              {joinedClinics
+                                                .filter(clinic => documentSharedClinics.has(clinic.id))
+                                                .map((clinic) => {
+                                                  const isAccepted = documentAcceptedStatus.get(clinic.id) || false;
+                                                  return (
+                                                    <label 
+                                                      key={clinic.id} 
+                                                      className="document-clinic-checkbox-label checked"
+                                                      title={isSaving ? 'שומר...' : isAccepted ? 'אושר על ידי המרפאה' : 'הסר שיתוף'}
+                                                    >
+                                                      <input
+                                                        type="checkbox"
+                                                        checked={true}
+                                                        disabled={isSaving}
+                                                        onChange={async () => {
+                                                          const shouldShare = false;
+                                                          
+                                                          // Update local state immediately
+                                                          const newSharedClinics = new Set(documentSharedClinics);
+                                                          newSharedClinics.delete(clinic.id);
+                                                          
+                                                          const newSharesMap = new Map(documentClinicShares);
+                                                          newSharesMap.set(doc.id, newSharedClinics);
+                                                          setDocumentClinicShares(newSharesMap);
+                                                          
+                                                          // Remove from accepted map
+                                                          const newAcceptedMap = new Map(documentClinicAccepted);
+                                                          const docAccepted = new Map(newAcceptedMap.get(doc.id) || new Map());
+                                                          docAccepted.delete(clinic.id);
+                                                          newAcceptedMap.set(doc.id, docAccepted);
+                                                          setDocumentClinicAccepted(newAcceptedMap);
+                                                          
+                                                          // Save to database
+                                                          setSavingShares(prev => new Set([...prev, doc.id]));
+                                                          await handleDocumentClinicShare(doc.id, clinic.id, shouldShare);
+                                                          setSavingShares(prev => {
+                                                            const newSet = new Set(prev);
+                                                            newSet.delete(doc.id);
+                                                            return newSet;
+                                                          });
+                                                        }}
+                                                        className="document-clinic-checkbox-input"
+                                                      />
+                                                      <span className="document-clinic-checkbox-text">
+                                                        {clinic.name}
+                                                        {isAccepted && (
+                                                          <span className="accepted-indicator" title="אושר על ידי המרפאה">
+                                                            ✓
+                                                          </span>
+                                                        )}
+                                                      </span>
+                                                    </label>
+                                                  );
+                                                })}
+                                            </div>
+                                          </div>
+                                        )}
+                                        
+                                        {/* Available Clinics List */}
+                                        {joinedClinics.filter(clinic => !documentSharedClinics.has(clinic.id)).length > 0 && (
+                                          <div className="document-clinic-available-section">
+                                            <div className="document-clinic-section-title">זמין</div>
+                                            <div className="document-clinic-checkboxes available">
+                                              {joinedClinics
+                                                .filter(clinic => !documentSharedClinics.has(clinic.id))
+                                                .map((clinic) => (
+                                                  <label 
+                                                    key={clinic.id} 
+                                                    className="document-clinic-checkbox-label"
+                                                    title={isSaving ? 'שומר...' : 'שתף עם מרפאה זו'}
+                                                  >
+                                                    <input
+                                                      type="checkbox"
+                                                      checked={false}
+                                                      disabled={isSaving}
+                                                      onChange={async () => {
+                                                        const shouldShare = true;
+                                                        
+                                                        // Update local state immediately
+                                                        const newSharedClinics = new Set(documentSharedClinics);
+                                                        newSharedClinics.add(clinic.id);
+                                                        
+                                                        const newSharesMap = new Map(documentClinicShares);
+                                                        newSharesMap.set(doc.id, newSharedClinics);
+                                                        setDocumentClinicShares(newSharesMap);
+                                                        
+                                                        // Remove from accepted map
+                                                        const newAcceptedMap = new Map(documentClinicAccepted);
+                                                        const docAccepted = new Map(newAcceptedMap.get(doc.id) || new Map());
+                                                        docAccepted.delete(clinic.id);
+                                                        newAcceptedMap.set(doc.id, docAccepted);
+                                                        setDocumentClinicAccepted(newAcceptedMap);
+                                                        
+                                                        // Save to database
+                                                        setSavingShares(prev => new Set([...prev, doc.id]));
+                                                        await handleDocumentClinicShare(doc.id, clinic.id, shouldShare);
+                                                        setSavingShares(prev => {
+                                                          const newSet = new Set(prev);
+                                                          newSet.delete(doc.id);
+                                                          return newSet;
+                                                        });
+                                                      }}
+                                                      className="document-clinic-checkbox-input"
+                                                    />
+                                                    <span className="document-clinic-checkbox-text">
+                                                      {clinic.name}
+                                                    </span>
+                                                  </label>
+                                                ))}
+                                            </div>
+                                          </div>
+                                        )}
+                                        
+                                        {isSaving && (
+                                          <div className="document-clinic-saving">שומר...</div>
+                                        )}
+                                      </div>
+                                    )}
+                                    
+                                    <div className="document-card-actions">
+                                      <button 
+                                        className="document-action-btn view-btn" 
+                                        title="צפייה"
+                                        onClick={async () => {
+                                          if (!doc.file_path) return;
+                                          setViewingDocument({
+                                            filePath: doc.file_path,
+                                            fileName: doc.file_name,
+                                            fileType: doc.file_type || ''
+                                          });
+                                          setViewerLoading(true);
+                                          try {
+                                            const url = await getSignedUrl(doc.file_path);
+                                            setViewerUrl(url);
+                                          } catch (error) {
+                                            console.error('Error loading document for viewing:', error);
+                                            alert('שגיאה בטעינת המסמך לצפייה');
+                                          } finally {
+                                            setViewerLoading(false);
+                                          }
+                                        }}
+                                      >
+                                        👁️ צפייה
+                                      </button>
+                                      {canDownload ? (
+                                        <DocumentDownloadButton filePath={doc.file_path} />
+                                      ) : (
+                                        <span className="document-action-btn download-btn disabled" title="קובץ ישן - אין קישור להורדה">
+                                          ⬇️ הורדה
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            } catch (error) {
+                              console.error('Error rendering document:', error, doc);
+                              return null;
+                            }
+                          })}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
             )}
           </div>
@@ -1243,6 +1380,114 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
           >
             ×
           </button>
+        </div>
+      )}
+
+      {/* Document Viewer Modal */}
+      {viewingDocument && (
+        <div className="document-viewer-modal-overlay" onClick={() => {
+          setViewingDocument(null);
+          setViewerUrl(null);
+        }}>
+          <div className="document-viewer-modal-content" onClick={(e) => e.stopPropagation()} dir="rtl">
+            <div className="document-viewer-header">
+              <h3 className="document-viewer-title">{viewingDocument.fileName}</h3>
+              <div className="document-viewer-actions">
+                {viewerUrl && (
+                  <a
+                    href={viewerUrl}
+                    download={viewingDocument.fileName}
+                    className="document-viewer-download-btn"
+                    title="הורדה"
+                  >
+                    ⬇️ הורדה
+                  </a>
+                )}
+                <button
+                  className="document-viewer-close-btn"
+                  onClick={() => {
+                    setViewingDocument(null);
+                    setViewerUrl(null);
+                  }}
+                  title="סגור"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+            <div className="document-viewer-body">
+              {viewerLoading ? (
+                <div className="document-viewer-loading">
+                  <div className="loading-spinner"></div>
+                  <p>טוען מסמך...</p>
+                </div>
+              ) : viewerUrl ? (
+                (() => {
+                  const fileType = viewingDocument.fileType.toLowerCase();
+                  const fileName = viewingDocument.fileName.toLowerCase();
+                  
+                  // Check if it's an image
+                  if (fileType.includes('image/') || 
+                      fileName.endsWith('.jpg') || 
+                      fileName.endsWith('.jpeg') || 
+                      fileName.endsWith('.png') || 
+                      fileName.endsWith('.gif') || 
+                      fileName.endsWith('.webp')) {
+                    return (
+                      <img 
+                        src={viewerUrl} 
+                        alt={viewingDocument.fileName}
+                        className="document-viewer-image"
+                        style={{ maxWidth: '100%', maxHeight: '70vh', objectFit: 'contain' }}
+                      />
+                    );
+                  }
+                  
+                  // Check if it's a PDF
+                  if (fileType.includes('pdf') || fileName.endsWith('.pdf')) {
+                    return (
+                      <iframe
+                        src={viewerUrl}
+                        className="document-viewer-iframe"
+                        title={viewingDocument.fileName}
+                        style={{ width: '100%', height: '70vh', border: 'none' }}
+                      />
+                    );
+                  }
+                  
+                  // Check if it's a text file
+                  if (fileType.includes('text/') || fileName.endsWith('.txt')) {
+                    return (
+                      <iframe
+                        src={viewerUrl}
+                        className="document-viewer-iframe"
+                        title={viewingDocument.fileName}
+                        style={{ width: '100%', height: '70vh', border: 'none' }}
+                      />
+                    );
+                  }
+                  
+                  // For other file types, show download option
+                  return (
+                    <div className="document-viewer-unsupported">
+                      <p>סוג קובץ זה לא נתמך לצפייה ישירה</p>
+                      <a
+                        href={viewerUrl}
+                        download={viewingDocument.fileName}
+                        className="document-viewer-download-link"
+                      >
+                        ⬇️ הורד את הקובץ
+                      </a>
+                    </div>
+                  );
+                })()
+              ) : (
+                <div className="document-viewer-error">
+                  <p>שגיאה בטעינת המסמך</p>
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>
