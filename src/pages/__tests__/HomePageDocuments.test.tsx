@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 // Mock Supabase BEFORE importing the component
@@ -527,6 +527,387 @@ describe('HomePage - Documents and Upload flow', () => {
         });
 
       expect(acceptedLabel).toBeTruthy();
+    });
+  });
+
+  describe('Filter Documents - Category, Date Range, Authorization', () => {
+    it('should filter documents by category', async () => {
+      const user = userEvent.setup();
+
+      const documents = [
+        {
+          id: 1,
+          user_id: mockUser.id,
+          name: 'lab-test.pdf|2/lab-test.pdf',
+          'date-upload': '2024-01-10',
+          type: 'application/pdf',
+          category: 'Lab test',
+          summary: 'Lab test summary',
+        },
+        {
+          id: 2,
+          user_id: mockUser.id,
+          name: 'visit-summary.pdf|2/visit-summary.pdf',
+          'date-upload': '2024-01-15',
+          type: 'application/pdf',
+          category: 'Visit summary',
+          summary: 'Visit summary',
+        },
+      ];
+
+      mockFrom.mockImplementation((table: string) => {
+        if (table === 'user_clinics') {
+          return {
+            select: vi.fn().mockReturnValue({
+              eq: vi.fn().mockResolvedValue({ data: [], error: null }),
+            }),
+          } as any;
+        }
+
+        if (table === 'documents') {
+          return {
+            select: vi.fn().mockReturnValue({
+              order: vi.fn().mockResolvedValue({ data: documents, error: null }),
+            }),
+          } as any;
+        }
+
+        if (table === 'document_clinics') {
+          return {
+            select: vi.fn().mockReturnValue({
+              in: vi.fn().mockResolvedValue({ data: [], error: null }),
+            }),
+          } as any;
+        }
+
+        return {
+          select: vi.fn().mockReturnValue({}),
+        } as any;
+      });
+
+      render(<HomePage user={mockUser} />);
+
+      // Open documents section
+      const documentsHeader = screen.getByText('המסמכים שלי');
+      await user.click(documentsHeader);
+
+      await waitFor(() => {
+        expect(screen.getByText('lab-test.pdf')).toBeInTheDocument();
+        expect(screen.getByText('visit-summary.pdf')).toBeInTheDocument();
+      });
+
+      // Select category filter
+      const categorySelect = screen.getByRole('combobox');
+      await user.selectOptions(categorySelect, 'Lab test');
+
+      // Only Lab test document should be visible
+      await waitFor(() => {
+        expect(screen.getByText('lab-test.pdf')).toBeInTheDocument();
+        expect(screen.queryByText('visit-summary.pdf')).not.toBeInTheDocument();
+      });
+    });
+
+    it('should filter documents by date range - both start and end date', async () => {
+      const user = userEvent.setup();
+
+      const documents = [
+        {
+          id: 1,
+          user_id: mockUser.id,
+          name: 'doc1.pdf|2/doc1.pdf',
+          'date-upload': '2024-01-10',
+          type: 'application/pdf',
+          category: 'Lab test',
+          summary: 'Summary 1',
+        },
+        {
+          id: 2,
+          user_id: mockUser.id,
+          name: 'doc2.pdf|2/doc2.pdf',
+          'date-upload': '2024-02-15',
+          type: 'application/pdf',
+          category: 'Visit summary',
+          summary: 'Summary 2',
+        },
+        {
+          id: 3,
+          user_id: mockUser.id,
+          name: 'doc3.pdf|2/doc3.pdf',
+          'date-upload': '2024-03-20',
+          type: 'application/pdf',
+          category: 'Prescription',
+          summary: 'Summary 3',
+        },
+      ];
+
+      mockFrom.mockImplementation((table: string) => {
+        if (table === 'user_clinics') {
+          return {
+            select: vi.fn().mockReturnValue({
+              eq: vi.fn().mockResolvedValue({ data: [], error: null }),
+            }),
+          } as any;
+        }
+
+        if (table === 'documents') {
+          return {
+            select: vi.fn().mockReturnValue({
+              order: vi.fn().mockResolvedValue({ data: documents, error: null }),
+            }),
+          } as any;
+        }
+
+        if (table === 'document_clinics') {
+          return {
+            select: vi.fn().mockReturnValue({
+              in: vi.fn().mockResolvedValue({ data: [], error: null }),
+            }),
+          } as any;
+        }
+
+        return {
+          select: vi.fn().mockReturnValue({}),
+        } as any;
+      });
+
+      render(<HomePage user={mockUser} />);
+
+      // Open documents section
+      const documentsHeader = screen.getByText('המסמכים שלי');
+      await user.click(documentsHeader);
+
+      await waitFor(() => {
+        expect(screen.getByText('doc1.pdf')).toBeInTheDocument();
+        expect(screen.getByText('doc2.pdf')).toBeInTheDocument();
+        expect(screen.getByText('doc3.pdf')).toBeInTheDocument();
+      });
+
+      // Set date range from 2024-02-01 to 2024-02-28
+      // Should only show doc2 (2024-02-15)
+      // Find date inputs by their labels
+      const dateFilterItems = document.querySelectorAll('.date-filter-item');
+      let startDateInput: HTMLInputElement | null = null;
+      let endDateInput: HTMLInputElement | null = null;
+      
+      dateFilterItems.forEach(item => {
+        const label = item.querySelector('.date-filter-label');
+        const input = item.querySelector('input[type="date"]') as HTMLInputElement;
+        if (label?.textContent?.includes('מתאריך:')) {
+          startDateInput = input;
+        } else if (label?.textContent?.includes('עד תאריך:')) {
+          endDateInput = input;
+        }
+      });
+
+      if (startDateInput) {
+        fireEvent.change(startDateInput, { target: { value: '2024-02-01' } });
+      }
+      if (endDateInput) {
+        fireEvent.change(endDateInput, { target: { value: '2024-02-28' } });
+      }
+
+      // Only doc2 (from 2024-02-15) should be visible
+      await waitFor(() => {
+        expect(screen.queryByText('doc1.pdf')).not.toBeInTheDocument();
+        expect(screen.getByText('doc2.pdf')).toBeInTheDocument();
+        expect(screen.queryByText('doc3.pdf')).not.toBeInTheDocument();
+      }, { timeout: 3000 });
+    });
+
+    it('should filter documents by combination of category and date range', async () => {
+      const user = userEvent.setup();
+
+      const documents = [
+        {
+          id: 1,
+          user_id: mockUser.id,
+          name: 'lab1.pdf|2/lab1.pdf',
+          'date-upload': '2024-01-10',
+          type: 'application/pdf',
+          category: 'Lab test',
+          summary: 'Summary 1',
+        },
+        {
+          id: 2,
+          user_id: mockUser.id,
+          name: 'visit1.pdf|2/visit1.pdf',
+          'date-upload': '2024-02-15',
+          type: 'application/pdf',
+          category: 'Visit summary',
+          summary: 'Summary 2',
+        },
+        {
+          id: 3,
+          user_id: mockUser.id,
+          name: 'lab2.pdf|2/lab2.pdf',
+          'date-upload': '2024-02-20',
+          type: 'application/pdf',
+          category: 'Lab test',
+          summary: 'Summary 3',
+        },
+      ];
+
+      mockFrom.mockImplementation((table: string) => {
+        if (table === 'user_clinics') {
+          return {
+            select: vi.fn().mockReturnValue({
+              eq: vi.fn().mockResolvedValue({ data: [], error: null }),
+            }),
+          } as any;
+        }
+
+        if (table === 'documents') {
+          return {
+            select: vi.fn().mockReturnValue({
+              order: vi.fn().mockResolvedValue({ data: documents, error: null }),
+            }),
+          } as any;
+        }
+
+        if (table === 'document_clinics') {
+          return {
+            select: vi.fn().mockReturnValue({
+              in: vi.fn().mockResolvedValue({ data: [], error: null }),
+            }),
+          } as any;
+        }
+
+        return {
+          select: vi.fn().mockReturnValue({}),
+        } as any;
+      });
+
+      render(<HomePage user={mockUser} />);
+
+      // Open documents section
+      const documentsHeader = screen.getByText('המסמכים שלי');
+      await user.click(documentsHeader);
+
+      await waitFor(() => {
+        expect(screen.getByText('lab1.pdf')).toBeInTheDocument();
+        expect(screen.getByText('visit1.pdf')).toBeInTheDocument();
+        expect(screen.getByText('lab2.pdf')).toBeInTheDocument();
+      });
+
+      // First, apply category filter (Lab test only)
+      const categorySelect = screen.getByRole('combobox');
+      await user.selectOptions(categorySelect, 'Lab test');
+
+      await waitFor(() => {
+        expect(screen.getByText('lab1.pdf')).toBeInTheDocument();
+        expect(screen.queryByText('visit1.pdf')).not.toBeInTheDocument();
+        expect(screen.getByText('lab2.pdf')).toBeInTheDocument();
+      });
+
+      // Then, apply date range filter (2024-02-01 to 2024-02-28)
+      const dateFilterItems = document.querySelectorAll('.date-filter-item');
+      let startDateInput: HTMLInputElement | null = null;
+      let endDateInput: HTMLInputElement | null = null;
+      
+      dateFilterItems.forEach(item => {
+        const label = item.querySelector('.date-filter-label');
+        const input = item.querySelector('input[type="date"]') as HTMLInputElement;
+        if (label?.textContent?.includes('מתאריך:')) {
+          startDateInput = input;
+        } else if (label?.textContent?.includes('עד תאריך:')) {
+          endDateInput = input;
+        }
+      });
+
+      if (startDateInput) {
+        fireEvent.change(startDateInput, { target: { value: '2024-02-01' } });
+      }
+      if (endDateInput) {
+        fireEvent.change(endDateInput, { target: { value: '2024-02-28' } });
+      }
+
+      // Only lab2 should be visible (Lab test category AND within date range)
+      await waitFor(() => {
+        expect(screen.queryByText('lab1.pdf')).not.toBeInTheDocument(); // Lab test but outside date range
+        expect(screen.queryByText('visit1.pdf')).not.toBeInTheDocument(); // Wrong category
+        expect(screen.getByText('lab2.pdf')).toBeInTheDocument(); // Lab test and within date range
+      }, { timeout: 3000 });
+    });
+
+    it('should ensure only authorized documents are returned (filtered by user_id)', async () => {
+      const user = userEvent.setup();
+
+      // Documents from different users
+      const documents = [
+        {
+          id: 1,
+          user_id: mockUser.id, // Current user
+          name: 'authorized-doc.pdf|2/authorized-doc.pdf',
+          'date-upload': '2024-01-10',
+          type: 'application/pdf',
+          category: 'Lab test',
+          summary: 'Authorized document',
+        },
+        {
+          id: 2,
+          user_id: 999, // Different user - should be filtered out
+          name: 'unauthorized-doc.pdf|999/unauthorized-doc.pdf',
+          'date-upload': '2024-01-15',
+          type: 'application/pdf',
+          category: 'Visit summary',
+          summary: 'Unauthorized document',
+        },
+        {
+          id: 3,
+          user_id: mockUser.id, // Current user
+          name: 'another-authorized.pdf|2/another-authorized.pdf',
+          'date-upload': '2024-01-20',
+          type: 'application/pdf',
+          category: 'Prescription',
+          summary: 'Another authorized document',
+        },
+      ];
+
+      mockFrom.mockImplementation((table: string) => {
+        if (table === 'user_clinics') {
+          return {
+            select: vi.fn().mockReturnValue({
+              eq: vi.fn().mockResolvedValue({ data: [], error: null }),
+            }),
+          } as any;
+        }
+
+        if (table === 'documents') {
+          return {
+            select: vi.fn().mockReturnValue({
+              order: vi.fn().mockResolvedValue({ data: documents, error: null }),
+            }),
+          } as any;
+        }
+
+        if (table === 'document_clinics') {
+          return {
+            select: vi.fn().mockReturnValue({
+              in: vi.fn().mockResolvedValue({ data: [], error: null }),
+            }),
+          } as any;
+        }
+
+        return {
+          select: vi.fn().mockReturnValue({}),
+        } as any;
+      });
+
+      render(<HomePage user={mockUser} />);
+
+      // Open documents section
+      const documentsHeader = screen.getByText('המסמכים שלי');
+      await user.click(documentsHeader);
+
+      // Only authorized documents (user_id matches) should be visible
+      await waitFor(() => {
+        expect(screen.getByText('authorized-doc.pdf')).toBeInTheDocument();
+        expect(screen.queryByText('unauthorized-doc.pdf')).not.toBeInTheDocument();
+        expect(screen.getByText('another-authorized.pdf')).toBeInTheDocument();
+      });
+
+      // Total documents should show only authorized count
+      expect(screen.getByText('2')).toBeInTheDocument(); // Only 2 authorized documents
     });
   });
 });

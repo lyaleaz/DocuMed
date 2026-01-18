@@ -822,7 +822,7 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
                   const uniqueCategories = Array.from(new Set(
                     documents
                       .map(doc => doc.category)
-                      .filter((category): category is string => category !== null && category.trim() !== '')
+                      .filter((category): category is string => category != null && category.trim() !== '')
                   )).sort();
 
                   // Filter documents
@@ -1438,7 +1438,7 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
                         src={viewerUrl} 
                         alt={viewingDocument.fileName}
                         className="document-viewer-image"
-                        style={{ maxWidth: '100%', maxHeight: '70vh', objectFit: 'contain' }}
+                        style={{ maxWidth: '100%', maxHeight: '85vh', objectFit: 'contain' }}
                       />
                     );
                   }
@@ -1450,7 +1450,7 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
                         src={viewerUrl}
                         className="document-viewer-iframe"
                         title={viewingDocument.fileName}
-                        style={{ width: '100%', height: '70vh', border: 'none' }}
+                        style={{ width: '100%', height: '85vh', border: 'none' }}
                       />
                     );
                   }
@@ -1462,7 +1462,7 @@ export default function HomePage({ user, onLogout, onNavigateToJoinClinic }: Hom
                         src={viewerUrl}
                         className="document-viewer-iframe"
                         title={viewingDocument.fileName}
-                        style={{ width: '100%', height: '70vh', border: 'none' }}
+                        style={{ width: '100%', height: '85vh', border: 'none' }}
                       />
                     );
                   }
