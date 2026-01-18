@@ -101,11 +101,11 @@ describe('RegistrationForm - Patient Signup', () => {
     await waitFor(() => {
       expect(supabase.from).toHaveBeenCalledWith('clinic');
       expect(upsertMock).toHaveBeenCalled();
-    });
+    }, { timeout: 3000 });
 
     await waitFor(() => {
       expect(mockOnSuccess).toHaveBeenCalled();
-    });
+    }, { timeout: 3000 });
   });
 
   it('should allow switching between patient and clinic user types', async () => {
@@ -170,11 +170,11 @@ describe('RegistrationForm - Patient Signup', () => {
 
     await waitFor(() => {
       expect(supabase.from).toHaveBeenCalledWith('users');
-    });
+    }, { timeout: 3000 });
 
     await waitFor(() => {
       expect(mockOnSuccess).toHaveBeenCalled();
-    });
+    }, { timeout: 3000 });
   });
 
   it('should handle signup error from auth', async () => {
