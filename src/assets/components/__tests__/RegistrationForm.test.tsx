@@ -4,7 +4,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import RegistrationForm from '../RegistrationForm';
 import { supabase } from '../../../supabaseClient';
-
+//BSASPM25T5-66-12.6-Unit-test-for-registration
 // Mock Supabase
 vi.mock('../../../supabaseClient', () => ({
   supabase: {
