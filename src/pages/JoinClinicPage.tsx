@@ -125,9 +125,20 @@ export default function JoinClinicPage({ user, onBack }: JoinClinicPageProps) {
           setJoinError('You have already joined this clinic.');
           // Update state to reflect this
           setJoinedClinicIds(prev => new Set([...prev, clinicId]));
-        } else {
-          throw error;
+          return;
         }
+        // Check for foreign key constraint violation (missing institution)
+        if (error.code === '23503' || error.message.includes('foreign key constraint')) {
+          setJoinError('Error joining clinic');
+          return;
+        }
+        // Check for RLS policy violation (unauthorized access)
+        if (error.code === '42501' || error.message.includes('row-level security policy')) {
+          setJoinError('Error joining clinic');
+          return;
+        }
+        // For other errors, throw to be caught by catch block
+        throw error;
       } else {
         // Successfully joined
         setJoinedClinicIds(prev => new Set([...prev, clinicId]));
@@ -140,7 +151,7 @@ export default function JoinClinicPage({ user, onBack }: JoinClinicPageProps) {
       }
     } catch (err: any) {
       console.error('Error joining clinic:', err);
-      const errorMessage = err.message || 'Error joining clinic. Please try again.';
+      const errorMessage = err.message || '';
       
       // Check for table not found error
       if (errorMessage.includes('does not exist') || 
@@ -149,7 +160,8 @@ export default function JoinClinicPage({ user, onBack }: JoinClinicPageProps) {
         setJoinError('Database table not found. Please create the user_clinics table first.');
         setJoinedClinicsError('⚠️ IMPORTANT: You must create the user_clinics table in your database. Copy and run the SQL from create_user_clinics_table.sql in Supabase SQL Editor.');
       } else {
-        setJoinError(errorMessage);
+        // Generic error message for any other errors
+        setJoinError('Error joining clinic');
       }
     } finally {
       setJoiningClinicId(null);
