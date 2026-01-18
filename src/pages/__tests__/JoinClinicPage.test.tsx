@@ -1,7 +1,5 @@
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 
 // Ensure document is available (jsdom should provide this, but ensure it's set up)
 beforeAll(() => {
