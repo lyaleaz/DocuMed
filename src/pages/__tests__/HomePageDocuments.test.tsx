@@ -1051,10 +1051,16 @@ describe('HomePage - Documents and Upload flow', () => {
         expect(screen.getByText('test-document.pdf')).toBeInTheDocument();
       });
 
-      // Verify upload_date is accessible (check that date is rendered in the document card)
-      // The date should be formatted and displayed in the UI
+      // Verify upload_date is accessible and displayed
+      // The date should be formatted and displayed in the UI (he-IL format: DD/MM/YYYY)
       const documentCard = screen.getByText('test-document.pdf').closest('.document-card');
       expect(documentCard).toBeInTheDocument();
+      
+      // Verify the date is actually rendered (formatted as DD/MM/YYYY in Hebrew locale)
+      // The date '2024-01-15' should be displayed as '15/01/2024' in he-IL format
+      const dateDisplay = documentCard?.querySelector('.document-date-display');
+      expect(dateDisplay).toBeInTheDocument();
+      expect(dateDisplay?.textContent).toContain('15/01/2024');
     });
 
     it('should fail to access documents of another patient (unauthorized access attempt)', async () => {
