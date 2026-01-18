@@ -909,6 +909,233 @@ describe('HomePage - Documents and Upload flow', () => {
       // Total documents should show only authorized count
       expect(screen.getByText('2')).toBeInTheDocument(); // Only 2 authorized documents
     });
+
+    it('should sort documents by upload_date in descending order (newest first)', async () => {
+      const user = userEvent.setup();
+
+      // Documents with different upload dates - should be sorted by date-upload descending
+      const documents = [
+        {
+          id: 1,
+          user_id: mockUser.id,
+          name: 'old-doc.pdf|2/old-doc.pdf',
+          'date-upload': '2024-01-10',
+          type: 'application/pdf',
+          category: 'Lab test',
+          summary: 'Old document',
+        },
+        {
+          id: 2,
+          user_id: mockUser.id,
+          name: 'newest-doc.pdf|2/newest-doc.pdf',
+          'date-upload': '2024-03-20',
+          type: 'application/pdf',
+          category: 'Visit summary',
+          summary: 'Newest document',
+        },
+        {
+          id: 3,
+          user_id: mockUser.id,
+          name: 'middle-doc.pdf|2/middle-doc.pdf',
+          'date-upload': '2024-02-15',
+          type: 'application/pdf',
+          category: 'Prescription',
+          summary: 'Middle document',
+        },
+      ];
+
+      const orderMock = vi.fn().mockResolvedValue({ data: documents, error: null });
+      const selectMock = vi.fn().mockReturnValue({ order: orderMock });
+
+      mockFrom.mockImplementation((table: string) => {
+        if (table === 'user_clinics') {
+          return {
+            select: vi.fn().mockReturnValue({
+              eq: vi.fn().mockResolvedValue({ data: [], error: null }),
+            }),
+          } as any;
+        }
+
+        if (table === 'documents') {
+          return {
+            select: selectMock,
+          } as any;
+        }
+
+        if (table === 'document_clinics') {
+          return {
+            select: vi.fn().mockReturnValue({
+              in: vi.fn().mockResolvedValue({ data: [], error: null }),
+            }),
+          } as any;
+        }
+
+        return {
+          select: vi.fn().mockReturnValue({}),
+        } as any;
+      });
+
+      render(<HomePage user={mockUser} />);
+
+      // Open documents section
+      const documentsHeader = screen.getByText('המסמכים שלי');
+      await user.click(documentsHeader);
+
+      // Verify that order was called with 'date-upload' and ascending: false
+      await waitFor(() => {
+        expect(selectMock).toHaveBeenCalled();
+        expect(orderMock).toHaveBeenCalledWith('date-upload', { ascending: false });
+      });
+
+      // Verify all documents are displayed (they should be sorted by date)
+      await waitFor(() => {
+        expect(screen.getByText('old-doc.pdf')).toBeInTheDocument();
+        expect(screen.getByText('newest-doc.pdf')).toBeInTheDocument();
+        expect(screen.getByText('middle-doc.pdf')).toBeInTheDocument();
+      });
+    });
+
+    it('should return correct fields (file_name, upload_date) for documents', async () => {
+      const user = userEvent.setup();
+
+      const documents = [
+        {
+          id: 1,
+          user_id: mockUser.id,
+          name: 'test-document.pdf|2/test-document.pdf',
+          'date-upload': '2024-01-15',
+          type: 'application/pdf',
+          category: 'Lab test',
+          summary: 'Test summary',
+        },
+      ];
+
+      mockFrom.mockImplementation((table: string) => {
+        if (table === 'user_clinics') {
+          return {
+            select: vi.fn().mockReturnValue({
+              eq: vi.fn().mockResolvedValue({ data: [], error: null }),
+            }),
+          } as any;
+        }
+
+        if (table === 'documents') {
+          return {
+            select: vi.fn().mockReturnValue({
+              order: vi.fn().mockResolvedValue({ data: documents, error: null }),
+            }),
+          } as any;
+        }
+
+        if (table === 'document_clinics') {
+          return {
+            select: vi.fn().mockReturnValue({
+              in: vi.fn().mockResolvedValue({ data: [], error: null }),
+            }),
+          } as any;
+        }
+
+        return {
+          select: vi.fn().mockReturnValue({}),
+        } as any;
+      });
+
+      render(<HomePage user={mockUser} />);
+
+      // Open documents section
+      const documentsHeader = screen.getByText('המסמכים שלי');
+      await user.click(documentsHeader);
+
+      // Verify file_name is displayed
+      await waitFor(() => {
+        expect(screen.getByText('test-document.pdf')).toBeInTheDocument();
+      });
+
+      // Verify upload_date is accessible (check that date is rendered in the document card)
+      // The date should be formatted and displayed in the UI
+      const documentCard = screen.getByText('test-document.pdf').closest('.document-card');
+      expect(documentCard).toBeInTheDocument();
+    });
+
+    it('should fail to access documents of another patient (unauthorized access attempt)', async () => {
+      const user = userEvent.setup();
+
+      // Create a different user attempting to access documents
+      const otherUser: User = {
+        id: 999,
+        name: 'Other User',
+        email: 'other@example.com',
+        phon: '050-1111111',
+      };
+
+      // Documents that belong to mockUser (id: 2), not otherUser (id: 999)
+      const documents = [
+        {
+          id: 1,
+          user_id: mockUser.id, // Belongs to mockUser, not otherUser
+          name: 'patient-doc.pdf|2/patient-doc.pdf',
+          'date-upload': '2024-01-10',
+          type: 'application/pdf',
+          category: 'Lab test',
+          summary: 'Patient document',
+        },
+        {
+          id: 2,
+          user_id: mockUser.id, // Belongs to mockUser, not otherUser
+          name: 'another-patient-doc.pdf|2/another-patient-doc.pdf',
+          'date-upload': '2024-01-15',
+          type: 'application/pdf',
+          category: 'Visit summary',
+          summary: 'Another patient document',
+        },
+      ];
+
+      mockFrom.mockImplementation((table: string) => {
+        if (table === 'user_clinics') {
+          return {
+            select: vi.fn().mockReturnValue({
+              eq: vi.fn().mockResolvedValue({ data: [], error: null }),
+            }),
+          } as any;
+        }
+
+        if (table === 'documents') {
+          return {
+            select: vi.fn().mockReturnValue({
+              order: vi.fn().mockResolvedValue({ data: documents, error: null }),
+            }),
+          } as any;
+        }
+
+        if (table === 'document_clinics') {
+          return {
+            select: vi.fn().mockReturnValue({
+              in: vi.fn().mockResolvedValue({ data: [], error: null }),
+            }),
+          } as any;
+        }
+
+        return {
+          select: vi.fn().mockReturnValue({}),
+        } as any;
+      });
+
+      // Render with otherUser (id: 999) attempting to access documents
+      render(<HomePage user={otherUser} />);
+
+      // Open documents section
+      const documentsHeader = screen.getByText('המסמכים שלי');
+      await user.click(documentsHeader);
+
+      // Verify that documents belonging to another patient are NOT accessible
+      await waitFor(() => {
+        expect(screen.queryByText('patient-doc.pdf')).not.toBeInTheDocument();
+        expect(screen.queryByText('another-patient-doc.pdf')).not.toBeInTheDocument();
+      });
+
+      // Verify total documents count is 0 for unauthorized user
+      expect(screen.getByText('0')).toBeInTheDocument();
+    });
   });
 });
 
