@@ -119,7 +119,6 @@ export default function RegistrationForm({ onSuccess, onError }: RegistrationFor
       });
 
       onSuccess();
-      alert('נרשמת בהצלחה! בדוק את המייל לאישור החשבון.');
 
     } catch (error: any) {
       console.error('Signup error:', error);

@@ -39,6 +39,12 @@ RUN addgroup -g 1001 -S nodejs && \
 
 USER nodejs
 
+# Azure App Service typically uses port 80
+# Use PORT environment variable if set by Azure, otherwise default to 80
+ENV PORT=80
+
+# Expose port 80 (Azure App Service standard)
 EXPOSE 4173
 
-CMD ["npm", "run", "preview", "--", "--host"]
+# Use PORT from environment (Azure sets this automatically)
+CMD ["sh", "-c", "npm run preview -- --host --port ${PORT}"]
