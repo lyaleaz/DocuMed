@@ -45,8 +45,6 @@ describe('RegistrationForm - Patient Signup', () => {
   });
 
   it('should successfully sign up a clinic and upsert into clinic table', async () => {
-    const user = userEvent.setup();
-
     const mockAuthData = {
       data: {
         user: { id: 'clinic-user-id', email: 'clinic@example.com' },
@@ -70,6 +68,7 @@ describe('RegistrationForm - Patient Signup', () => {
     } as any);
 
     render(<RegistrationForm onSuccess={mockOnSuccess} onError={mockOnError} />);
+    const user = userEvent.setup();
 
     // Switch to clinic user type
     const clinicButton = screen.getByText('מרפאה').closest('button');
@@ -109,8 +108,8 @@ describe('RegistrationForm - Patient Signup', () => {
   });
 
   it('should allow switching between patient and clinic user types', async () => {
-    const user = userEvent.setup();
     render(<RegistrationForm onSuccess={mockOnSuccess} onError={mockOnError} />);
+    const user = userEvent.setup();
 
     const clinicButton = screen.getByText('מרפאה').closest('button');
     await user.click(clinicButton!);
@@ -119,7 +118,6 @@ describe('RegistrationForm - Patient Signup', () => {
   });
 
   it('should successfully sign up a patient', async () => {
-    const user = userEvent.setup();
     const mockUser = {
       id: '123',
       email: 'test@example.com',
@@ -143,6 +141,7 @@ describe('RegistrationForm - Patient Signup', () => {
     } as any);
 
     render(<RegistrationForm onSuccess={mockOnSuccess} onError={mockOnError} />);
+    const user = userEvent.setup();
 
     // Fill in the form
     await user.type(screen.getByLabelText(/שם מלא/i), 'ישראל ישראלי');
@@ -178,7 +177,6 @@ describe('RegistrationForm - Patient Signup', () => {
   });
 
   it('should handle signup error from auth', async () => {
-    const user = userEvent.setup();
     const mockError = {
       message: 'Email already exists',
     };
@@ -191,6 +189,7 @@ describe('RegistrationForm - Patient Signup', () => {
     vi.mocked(supabase.auth.signUp).mockResolvedValue(mockAuthData as any);
 
     render(<RegistrationForm onSuccess={mockOnSuccess} onError={mockOnError} />);
+    const user = userEvent.setup();
 
     await user.type(screen.getByLabelText(/שם מלא/i), 'ישראל ישראלי');
     await user.type(screen.getByLabelText(/אימייל/i), 'test@example.com');

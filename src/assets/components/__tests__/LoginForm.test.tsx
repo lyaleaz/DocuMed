@@ -32,7 +32,6 @@ describe('LoginForm', () => {
 
   describe('Patient Login', () => {
     it('should successfully login a patient', async () => {
-      const user = userEvent.setup();
       const mockAuthUser = {
         id: '123',
         email: 'patient@example.com',
@@ -71,6 +70,7 @@ describe('LoginForm', () => {
       } as any);
 
       render(<LoginForm onSuccess={mockOnSuccess} onError={mockOnError} />);
+      const user = userEvent.setup();
 
       await user.type(screen.getByLabelText(/אימייל/i), 'patient@example.com');
       await user.type(screen.getByLabelText(/סיסמה/i), 'password123');
@@ -95,7 +95,6 @@ describe('LoginForm', () => {
 
   describe('Admin Login', () => {
     it('should successfully login an admin', async () => {
-      const user = userEvent.setup();
       const mockAuthUser = {
         id: '456',
         email: 'admin@example.com',
@@ -134,6 +133,7 @@ describe('LoginForm', () => {
       } as any);
 
       render(<LoginForm onSuccess={mockOnSuccess} onError={mockOnError} />);
+      const user = userEvent.setup();
 
       await user.type(screen.getByLabelText(/אימייל/i), 'admin@example.com');
       await user.type(screen.getByLabelText(/סיסמה/i), 'admin123');
@@ -157,7 +157,6 @@ describe('LoginForm', () => {
   });
 
   it('should handle invalid login credentials', async () => {
-    const user = userEvent.setup();
     const mockError = {
       message: 'Invalid login credentials',
     };
@@ -170,6 +169,7 @@ describe('LoginForm', () => {
     vi.mocked(supabase.auth.signInWithPassword).mockResolvedValue(mockAuthData as any);
 
     render(<LoginForm onSuccess={mockOnSuccess} onError={mockOnError} />);
+    const user = userEvent.setup();
 
     await user.type(screen.getByLabelText(/אימייל/i), 'wrong@example.com');
     await user.type(screen.getByLabelText(/סיסמה/i), 'wrongpassword');
@@ -185,7 +185,6 @@ describe('LoginForm', () => {
   });
 
   it('should handle auth error that is not invalid credentials', async () => {
-    const user = userEvent.setup();
     const mockError = {
       message: 'Network error',
     };
@@ -198,6 +197,7 @@ describe('LoginForm', () => {
     vi.mocked(supabase.auth.signInWithPassword).mockResolvedValue(mockAuthData as any);
 
     render(<LoginForm onSuccess={mockOnSuccess} onError={mockOnError} />);
+    const user = userEvent.setup();
 
     await user.type(screen.getByLabelText(/אימייל/i), 'test@example.com');
     await user.type(screen.getByLabelText(/סיסמה/i), 'password123');
@@ -213,7 +213,6 @@ describe('LoginForm', () => {
   });
 
   it('should handle case when user is null after auth', async () => {
-    const user = userEvent.setup();
     const mockAuthData = {
       data: { user: null, session: null },
       error: null,
@@ -222,6 +221,7 @@ describe('LoginForm', () => {
     vi.mocked(supabase.auth.signInWithPassword).mockResolvedValue(mockAuthData as any);
 
     render(<LoginForm onSuccess={mockOnSuccess} onError={mockOnError} />);
+    const user = userEvent.setup();
 
     await user.type(screen.getByLabelText(/אימייל/i), 'test@example.com');
     await user.type(screen.getByLabelText(/סיסמה/i), 'password123');
@@ -237,7 +237,6 @@ describe('LoginForm', () => {
   });
 
   it('should handle database error when fetching user data', async () => {
-    const user = userEvent.setup();
     const mockAuthUser = {
       id: '123',
       email: 'test@example.com',
@@ -270,6 +269,7 @@ describe('LoginForm', () => {
     } as any);
 
     render(<LoginForm onSuccess={mockOnSuccess} onError={mockOnError} />);
+    const user = userEvent.setup();
 
     await user.type(screen.getByLabelText(/אימייל/i), 'test@example.com');
     await user.type(screen.getByLabelText(/סיסמה/i), 'password123');
@@ -285,7 +285,6 @@ describe('LoginForm', () => {
   });
 
   it('should disable form fields and button while loading', async () => {
-    const user = userEvent.setup();
     const mockAuthUser = {
       id: '123',
       email: 'test@example.com',
@@ -329,6 +328,7 @@ describe('LoginForm', () => {
     } as any);
 
     render(<LoginForm onSuccess={mockOnSuccess} onError={mockOnError} />);
+    const user = userEvent.setup();
 
     await user.type(screen.getByLabelText(/אימייל/i), 'test@example.com');
     await user.type(screen.getByLabelText(/סיסמה/i), 'password123');
@@ -347,7 +347,6 @@ describe('LoginForm', () => {
 
   describe('Clinic Login', () => {
     it('should successfully login a clinic when not found in users table', async () => {
-      const user = userEvent.setup();
       const mockAuthUser = {
         id: '789',
         email: 'clinic@example.com',
@@ -408,6 +407,7 @@ describe('LoginForm', () => {
       });
 
       render(<LoginForm onSuccess={mockOnSuccess} onError={mockOnError} />);
+      const user = userEvent.setup();
 
       await user.type(screen.getByLabelText(/אימייל/i), 'clinic@example.com');
       await user.type(screen.getByLabelText(/סיסמה/i), 'clinic123');
