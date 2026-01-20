@@ -1,18 +1,14 @@
-/// <reference types="vitest" />
-import { defineConfig } from 'vitest/config'
+import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
+// https://vitejs.dev/config/
 export default defineConfig({
   plugins: [react()],
-  test: {
-    globals: true,
-    environment: 'jsdom',
-    setupFiles: ['./src/test/setup.ts'],
-    css: true,
-    include: ['src/**/*.{test,spec}.{js,ts,jsx,tsx}'],
-    exclude: ['**/node_modules/**', '**/dist/**', '**/.{idea,git,cache,output,temp}/**', '**/{karma,rollup,webpack,vite,vitest,jest,ava,babel,nyc,cypress,tsup,build,eslint,prettier}.config.*'],
-  },
-  resolve: {
-    dedupe: ['react', 'react-dom'],
-  },
+  preview: {
+    port: 4173, 
+    host: true, // Ensures the server listens on all IPs (0.0.0.0)
+    allowedHosts: [
+      'documed-gzgfftgqbrb6gsae.israelcentral-01.azurewebsites.net'
+    ]
+  }
 })

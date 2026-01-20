@@ -1,0 +1,10 @@
+{
+  "navigationFallback": {
+    "rewrite": "/index.html"
+  },
+  "cors": {
+    "allowedOrigins": [
+      "https://documed-gzgfftgqbrb6gsae.israelcentral-01.azurewebsites.net"
+    ]
+  }
+}
