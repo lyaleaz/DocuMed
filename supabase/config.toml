@@ -103,12 +103,12 @@ port = 54324
 [storage]
 enabled = true
 # The maximum file size allowed (e.g. "5MB", "500KB").
-file_size_limit = "50MiB"
+file_size_limit = "100MiB"
 
 # Configure local storage buckets
 [storage.buckets.documents]
 public = false
-file_size_limit = "50MiB"
+file_size_limit = "100MiB"
 # allowed_mime_types = ["image/png", "image/jpeg", "application/pdf"]
 objects_path = "./documents"
 

@@ -4,6 +4,7 @@ import logoImage from '../assets/logo.jpeg';
 import type { User } from '../types/User';
 import type { Clinic } from '../types/Clinic';
 import { supabase } from '../supabaseClient';
+import { processDocument } from '../services/documentAnalysis';
 
 interface UploadPageProps {
   user: User;
@@ -19,6 +20,7 @@ export default function UploadPage({ user, selectedClinicId, onBack, onUploadSuc
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadSuccess, setUploadSuccess] = useState(false);
+  const [analyzing, setAnalyzing] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -59,10 +61,10 @@ export default function UploadPage({ user, selectedClinicId, onBack, onUploadSuc
   const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (file) {
-      // Validate file size (50MB limit)
-      const maxSize = 50 * 1024 * 1024; // 50MB
+      // Validate file size (100MB limit)
+      const maxSize = 100 * 1024 * 1024; // 100MB
       if (file.size > maxSize) {
-        setUploadError('הקובץ גדול מדי. גודל מקסימלי: 50MB');
+        setUploadError('הקובץ גדול מדי. גודל מקסימלי: 100MB');
         return;
       }
       setSelectedFile(file);
@@ -74,9 +76,9 @@ export default function UploadPage({ user, selectedClinicId, onBack, onUploadSuc
     event.preventDefault();
     const file = event.dataTransfer.files?.[0];
     if (file) {
-      const maxSize = 50 * 1024 * 1024;
+      const maxSize = 100 * 1024 * 1024;
       if (file.size > maxSize) {
-        setUploadError('הקובץ גדול מדי. גודל מקסימלי: 50MB');
+        setUploadError('הקובץ גדול מדי. גודל מקסימלי: 100MB');
         return;
       }
       setSelectedFile(file);
@@ -101,14 +103,33 @@ export default function UploadPage({ user, selectedClinicId, onBack, onUploadSuc
 
     setUploading(true);
     setUploadError(null);
+    setAnalyzing(true);
 
     try {
-      // Generate unique file path
+      // Step 1: Analyze document (OCR + NLP) to extract summary, date, and category
+      console.log('Starting document analysis (OCR + NLP)...');
+      let documentAnalysis = null;
+      try {
+        documentAnalysis = await processDocument(selectedFile);
+        console.log('Document analysis complete:', {
+          date: documentAnalysis.document_date,
+          type: documentAnalysis.document_type,
+          summaryLength: documentAnalysis.summary?.length || 0
+        });
+      } catch (analysisError: any) {
+        console.error('Error during document analysis:', analysisError);
+        // Continue with upload even if analysis fails
+        console.warn('Continuing with upload despite analysis error');
+      }
+      setAnalyzing(false);
+
+      // Step 2: Generate unique file path
       const fileExt = selectedFile.name.split('.').pop();
       const fileName = `${user.id}_${Date.now()}.${fileExt}`;
       const filePath = `${user.id}/${fileName}`;
 
-      // Upload file to Supabase Storage
+      // Step 3: Upload file to Supabase Storage
+      console.log('Uploading file to storage...');
       const { data: uploadData, error: uploadError } = await supabase.storage
         .from('documents')
         .upload(filePath, selectedFile, {
@@ -122,7 +143,7 @@ export default function UploadPage({ user, selectedClinicId, onBack, onUploadSuc
           // Try to create the bucket (this might require admin privileges)
           const { error: createError } = await supabase.storage.createBucket('documents', {
             public: false,
-            fileSizeLimit: 52428800, // 50MB
+            fileSizeLimit: 104857600, // 100MB
           });
 
           if (createError) {
@@ -139,25 +160,64 @@ export default function UploadPage({ user, selectedClinicId, onBack, onUploadSuc
           throw uploadError;
         }
       }
+      console.log('File uploaded to storage successfully');
 
       // Get public URL (or signed URL for private buckets)
       const { data: urlData } = supabase.storage
         .from('documents')
         .getPublicUrl(filePath);
 
-      // Save document metadata to database
+      // Step 4: Prepare data for database insertion
+      // Use the date extracted from the document scan (OCR/NLP), not the upload date
+      // This is the date that appears in the document content itself
+      const documentDateToSave = documentAnalysis?.document_date && documentAnalysis.document_date !== 'Not found'
+        ? documentAnalysis.document_date  // Date found in document content
+        : null; // No date found in document - save as null instead of upload date
+
+      // Prepare file type and document category
+      // type = the file type (e.g., "pdf", "png", "application/pdf", "image/png")
+      // category = the document category from analysis (e.g., "Lab test / Blood test", "Medical referral")
+      const fileTypeToSave = selectedFile.type || selectedFile.name.split('.').pop() || 'unknown';
+      const documentCategoryToSave = documentAnalysis?.document_type || null;
+
+      // Get the summary from analysis
+      const summaryText = documentAnalysis?.summary || '';
+
+      // Step 5: Save document metadata to database (including analysis results)
+      console.log('Saving document to database with analysis results...');
+      console.log('Document data:', {
+        date: documentDateToSave,
+        fileType: fileTypeToSave
+      });
+
+      // Insert data using only columns that exist in the database
+      // Schema: id, name, date-upload, type, user_id, category, summary
+      // user_id: The logged-in user who is uploading (patient uploading their own document)
+      // documents.user_id is TEXT type, so convert to string
+      // The patient name will come from users table based on this user_id (NOT from document extraction)
+      console.log('Saving document for patient upload:');
+      console.log('  - User ID (logged-in user):', user.id);
+      console.log('  - User name (from logged-in user):', user.name);
+      console.log('  - Document will be linked to this user, name will come from users table');
+      
+      const insertData: any = {
+        user_id: String(user.id), // Save as string since documents.user_id is TEXT
+        name: `${selectedFile.name}|${filePath}`, // Store filename and path in name column
+        'date-upload': documentDateToSave, // Date extracted from document content
+        type: fileTypeToSave, // File type (e.g., "application/pdf", "image/png")
+        category: documentCategoryToSave, // Document category from analysis (e.g., "Lab test / Blood test")
+        summary: summaryText || null, // Summary from analysis
+      };
+
       const { error: dbError } = await supabase
         .from('documents')
-        .insert({
-          user_id: user.id,
-          clinic_id: selectedClinic.id,
-          file_name: selectedFile.name,
-          file_path: filePath,
-          file_size: selectedFile.size,
-          file_type: selectedFile.type || selectedFile.name.split('.').pop(),
-        });
+        .insert(insertData);
 
-      if (dbError) throw dbError;
+      if (dbError) {
+        console.error('Database error:', dbError);
+        throw dbError;
+      }
+      console.log('Document saved to database successfully');
 
       setUploadSuccess(true);
       setSelectedFile(null);
@@ -177,6 +237,7 @@ export default function UploadPage({ user, selectedClinicId, onBack, onUploadSuc
       setUploadError(err.message || 'שגיאה בהעלאת הקובץ. אנא נסו שוב.');
     } finally {
       setUploading(false);
+      setAnalyzing(false);
     }
   };
 
@@ -244,6 +305,7 @@ export default function UploadPage({ user, selectedClinicId, onBack, onUploadSuc
                 onChange={handleFileSelect}
                 className="upload-input-hidden"
                 accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.txt"
+                aria-label="גררו קובץ לכאן או לחצו לבחירה"
               />
               {selectedFile ? (
                 <div className="upload-file-info">
@@ -272,7 +334,10 @@ export default function UploadPage({ user, selectedClinicId, onBack, onUploadSuc
                   <div className="upload-icon-large">📤</div>
                   <div className="upload-text">גררו קובץ לכאן או לחצו לבחירה</div>
                   <div className="upload-formats">PDF, DOC, DOCX, JPG, PNG, TXT</div>
-                  <div className="upload-size">גודל מקסימלי: 50MB</div>
+                  <div className="upload-size">
+                    <span className="upload-size-label">גודל קובץ מקסימלי</span>
+                    <span className="upload-size-value">100MB</span>
+                  </div>
                 </>
               )}
             </div>
@@ -296,9 +361,11 @@ export default function UploadPage({ user, selectedClinicId, onBack, onUploadSuc
           <button
             className="upload-submit-btn"
             onClick={handleUpload}
-            disabled={!selectedFile || !selectedClinic || uploading || uploadSuccess}
+            // Allow click even when file/clinic not selected so validation
+            // messages are shown instead of silently disabling the action.
+            disabled={uploading || analyzing || uploadSuccess}
           >
-            {uploading ? 'מעלה...' : uploadSuccess ? 'הועלה בהצלחה!' : 'העלה מסמך'}
+            {analyzing ? 'סורק ומנתח...' : uploading ? 'מעלה...' : uploadSuccess ? 'הועלה בהצלחה!' : 'העלה מסמך'}
           </button>
         </div>
       </main>

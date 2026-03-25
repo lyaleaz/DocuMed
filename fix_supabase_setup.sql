@@ -131,7 +131,7 @@ SELECT
   'documents',
   'documents',
   false,
-  52428800, -- 50MB
+  104857600, -- 100MB
   NULL
 WHERE NOT EXISTS (
   SELECT 1 FROM storage.buckets WHERE id = 'documents'
